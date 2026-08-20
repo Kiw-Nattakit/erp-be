@@ -1,0 +1,45 @@
+[package]
+name = "central-api"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "lib.rs"
+
+[[bin]]
+name = "central-api"
+path = "main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower = "0.4"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+sea-orm = { version = "0.12", features = ["runtime-tokio-native-tls", "sqlx-postgres", "uuid", "chrono"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+anyhow = "1"
+config = "0.14"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+
+# JWT Auth
+jsonwebtoken = "9"
+
+# Modules
+inventory = { path = "./modules/inventory" }
+job_order = { path = "./modules/job_order" }
+data_center = { path = "./modules/data_center" }
+hrm = { path = "./modules/hrm" }
+common = { path = "./common" }
+migration = { path = "../migration" }
+
+# New Inventory Management Modules
+warehouse = { path = "./modules/warehouse" }
+sku = { path = "./modules/sku" }
+supplier = { path = "./modules/supplier" }
+purchase = { path = "./modules/purchase" }

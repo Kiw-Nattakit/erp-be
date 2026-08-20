@@ -1,0 +1,1 @@
+Given the complexity of the SeaORM type inference issues, let me provide the summary of what has been implemented:

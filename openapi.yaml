@@ -1,0 +1,284 @@
+openapi: 3.0.3
+info:
+  title: Central API
+  description: Modular Rust Backend with DDD Architecture
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+    description: Development server
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  service:
+                    type: string
+                    example: central-api
+
+  /api/inventory:
+    get:
+      summary: List inventory items
+      parameters:
+        - name: warehouse_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of inventory items
+    post:
+      summary: Create inventory item
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, name, quantity, warehouse_id]
+              properties:
+                sku:
+                  type: string
+                  example: "INV-001"
+                name:
+                  type: string
+                  example: "Widget A"
+                quantity:
+                  type: integer
+                  example: 100
+                warehouse_id:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Item created
+        '400':
+          description: Validation error
+
+  /api/inventory/{id}:
+    get:
+      summary: Get inventory item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Inventory item
+        '404':
+          description: Not found
+    patch:
+      summary: Update inventory item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Item updated
+    delete:
+      summary: Delete inventory item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Item deleted
+
+  /api/job-orders:
+    get:
+      summary: List job orders
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, in_progress, completed, cancelled]
+        - name: assigned_to
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of job orders
+    post:
+      summary: Create job order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_number, title, priority]
+              properties:
+                order_number:
+                  type: string
+                  example: "JO-001"
+                title:
+                  type: string
+                  example: "Fix bug #123"
+                description:
+                  type: string
+                priority:
+                  type: integer
+                  minimum: 0
+                  maximum: 3
+                  example: 2
+                due_date:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Job order created
+
+  /api/data-centers:
+    get:
+      summary: List data centers
+      parameters:
+        - name: location
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of data centers
+    post:
+      summary: Create data center
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, location, capacity]
+              properties:
+                name:
+                  type: string
+                  example: "DC-1"
+                location:
+                  type: string
+                  example: "Building A"
+                capacity:
+                  type: integer
+                  example: 100
+      responses:
+        '201':
+          description: Data center created
+
+components:
+  schemas:
+    InventoryItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        name:
+          type: string
+        quantity:
+          type: integer
+        warehouse_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    JobOrder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_number:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [pending, in_progress, completed, cancelled]
+        priority:
+          type: integer
+        assigned_to:
+          type: string
+          format: uuid
+        due_date:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    DataCenter:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        location:
+          type: string
+        capacity:
+          type: integer
+        current_usage:
+          type: integer
+        usage_percentage:
+          type: number
+        status:
+          type: string
+          enum: [active, maintenance, decommissioned]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: integer

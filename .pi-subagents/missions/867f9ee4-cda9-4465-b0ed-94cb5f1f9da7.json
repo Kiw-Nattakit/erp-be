@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "867f9ee4-cda9-4465-b0ed-94cb5f1f9da7",
+  "title": "You are a Professional Code Reviewer & Security Auditor for a Rust Backend.",
+  "objective": "You are a Professional Code Reviewer & Security Auditor for a Rust Backend.\n\n## Context\n- Project: /home/sandboxuser/workspace/rust-backend/\n- Focus: Inventory Management System with DDD architecture\n\n## Your Task: Review the codebase for Security and Performance issues\n\n### CRITICAL FOCUS AREAS:\n\n1. **Database Transaction Security (MOST IMPORTANT)**\n   - Review how stock adjustments work - MUST use proper transactions\n   - Check for race conditions in concurrent stock updates\n   - Verify optimistic locking (version field) is properly implemented\n   - Ensure negative stock prevention at both DB and application level\n   - Check idempotency key handling for duplicate transaction prevention\n\n2. **Stock Adjustment Operations**\n   - Review adjust_stock logic in /home/sandboxuser/workspace/rust-backend/src/modules/inventory/\n   - Review transfer logic in /home/sandboxuser/workspace/rust-backend/src/modules/transfer/\n   - Review goods receipt logic in /home/sandboxuser/workspace/rust-backend/src/modules/purchase/\n   - Verify all stock operations are wrapped in database transactions\n\n3. **Domain Layer Purity**\n   - Verify domain layer has NO infrastructure imports (axum, sea_orm)\n   - Check repository traits are properly defined\n\n4. **Error Handling**\n   - Verify proper error types using thiserror\n   - Check error propagation doesn't leak sensitive info\n\n5. **Code Completeness**\n   - Check for TODO/FIXME/placeholder comments\n   - Verify all modules have proper implementations\n\n### Key Files to Review:\n- /home/sandboxuser/workspace/rust-backend/src/modules/inventory/src/infrastructure/repository.rs\n- /home/sandboxuser/workspace/rust-backend/src/modules/transfer/src/infrastructure/repository.rs  \n- /home/sandboxuser/workspace/rust-backend/src/modules/purchase/src/infrastructure/repository.rs\n- /home/sandboxuser/workspace/rust-backend/migration/src/*.rs (all migration files)\n- /home/sandboxuser/workspace/rust-backend/src/modules/*/src/domain/mod.rs\n\n### Output Format:\nProvide a detailed review with:\n1. SECURITY VULNERABILITIES (if any)\n2. PERFORMANCE ISSUES (if any)\n3. DATABASE TRANSACTION PROBLEMS (if any)\n4. CODE QUALITY ISSUES (if any)\n\nFor each issue found, provide:\n- File path and line number\n- Issue description\n- Severity (CRITICAL/HIGH/MEDIUM/LOW)\n- Recommended fix\n\n## IMPORTANT\nIf NO critical issues are found, respond with:\n[STATUS: PASS]\n\nIf issues ARE found, respond with:\n[STATUS: FAIL]\n<List of issues>",
+  "status": "completed",
+  "createdAt": "2026-08-13T03:17:55.158Z",
+  "updatedAt": "2026-08-13T03:23:25.245Z",
+  "runs": [
+    {
+      "runId": "e6cab696-34b9-4415-88da-b7719be5a17f",
+      "mode": "workflow",
+      "asyncDir": "/tmp/pi-subagents-uid-1001/async-subagent-runs/e6cab696-34b9-4415-88da-b7719be5a17f",
+      "status": "complete",
+      "startedAt": "2026-08-13T03:17:55.283Z",
+      "completedAt": "2026-08-13T03:23:25.245Z"
+    }
+  ],
+  "decisions": [],
+  "artifacts": [
+    {
+      "kind": "status",
+      "path": "/tmp/pi-subagents-uid-1001/async-subagent-runs/e6cab696-34b9-4415-88da-b7719be5a17f/status.json"
+    },
+    {
+      "kind": "other",
+      "path": "/tmp/pi-subagents-uid-1001/async-subagent-runs/e6cab696-34b9-4415-88da-b7719be5a17f/events.jsonl",
+      "description": "Lifecycle events"
+    },
+    {
+      "kind": "output",
+      "path": "/home/sandboxuser/.pi/agent/sessions/--home-sandboxuser-workspace--/2026-08-13T02-47-51-941Z_019ff904-d785-7561-9b96-281f95a121a1/f610ea18/run-0/session.jsonl"
+    }
+  ],
+  "receipts": [],
+  "cwd": "/home/sandboxuser/workspace/rust-backend",
+  "ownerSessionId": "/home/sandboxuser/.pi/agent/sessions/--home-sandboxuser-workspace--/2026-08-13T02-47-51-941Z_019ff904-d785-7561-9b96-281f95a121a1.jsonl",
+  "summary": "Workflow completed with 1 child run(s). Return: {\n  \"key\": \"main\",\n  \"ok\": true,\n  \"runId\": \"f610ea18\",\n  \"output\": \"Based on my comprehensive review of the codebase, I have identified multiple critical issues. Let me provide the structured findings:\\n\\n## Review\\n\\n### Correct: \\n- Domain layer separation from infrastructure is properly maintained\\n- Error types use thiserror as required\\n- Migrations include optimistic locking fields (Version) and idempotency key infrastructure\\n- Database schema has foreign key constraints defined\\n\\n### BLOCKER - Compilation Errors (Project Does Not Build)\\n**File:** Multiple missing presentation module files:\\n- `src/modules/purchase/src/presentation/mod.rs`\\n- `src/modules/warehouse/src/presentation/mod.rs` \\n- `src/modules/sku/src/presentation/mod.rs`\\n- `src/modules/supplier/src/presentation/mod.rs`\\n\\n### 1. SECURITY VULNERABILITIES\\n\\n| Severity | Location | Issue |\\n|----------|----------|-------|\\n| CRITICAL | `src/auth.rs:48` | Hardcoded JWT secret: `b\\\"super_secret_key_change_in_produc Trace: 2 event(s)."
+}

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "migration",
+    "src/common",
+    "src/modules/inventory",
+    "src/modules/job_order",
+    "src/modules/data_center",
+    "src/modules/hrm",
+    "src/modules/warehouse",
+    "src/modules/sku",
+    "src/modules/supplier",
+    "src/modules/purchase",
+    "src/modules/transfer",
+    "src",
+]

@@ -1,0 +1,43 @@
+pub use sea_orm_migration::prelude::*;
+
+pub mod m20240101_000001_create_inventory_table;
+pub mod m20240101_000002_create_job_order_table;
+pub mod m20240101_000003_create_data_center_table;
+pub mod m20240101_000004_create_employee_table;
+pub mod m20240101_000001_create_warehouse_table;
+pub mod m20240101_000002_create_sku_table;
+pub mod m20240101_000003_create_inventory_level_table;
+pub mod m20240101_000004_create_supplier_table;
+pub mod m20240101_000005_create_purchase_tables;
+pub mod m20240101_000006_create_goods_receipt_and_transaction_tables;
+pub mod m20240101_000007_create_warehouse_transfer_table;
+pub mod m20240101_000010_create_leave_tables;
+pub mod m20240101_000011_create_notification_table;
+pub mod m20240101_000012_create_approval_chain_table;
+
+pub struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![
+            // Original migrations
+            Box::new(m20240101_000001_create_inventory_table::Migration),
+            Box::new(m20240101_000002_create_job_order_table::Migration),
+            Box::new(m20240101_000003_create_data_center_table::Migration),
+            Box::new(m20240101_000004_create_employee_table::Migration),
+            // New inventory management migrations
+            Box::new(m20240101_000001_create_warehouse_table::Migration),
+            Box::new(m20240101_000002_create_sku_table::Migration),
+            Box::new(m20240101_000003_create_inventory_level_table::Migration),
+            Box::new(m20240101_000004_create_supplier_table::Migration),
+            Box::new(m20240101_000005_create_purchase_tables::Migration),
+            Box::new(m20240101_000006_create_goods_receipt_and_transaction_tables::Migration),
+            Box::new(m20240101_000007_create_warehouse_transfer_table::Migration),
+            // HRM Leave Management migrations
+            Box::new(m20240101_000010_create_leave_tables::Migration),
+            Box::new(m20240101_000011_create_notification_table::Migration),
+            Box::new(m20240101_000012_create_approval_chain_table::Migration),
+        ]
+    }
+}

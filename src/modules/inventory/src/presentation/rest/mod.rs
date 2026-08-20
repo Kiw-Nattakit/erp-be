@@ -1,0 +1,5 @@
+//! REST API module
+
+pub mod handler;
+
+pub use handler::create_router;
