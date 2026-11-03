@@ -1,0 +1,387 @@
+# WORK_PLAN — ERP Central API (สถานะงาน + แผนงานต่อไป)
+
+**อัปเดตล่าสุด:** 2026-11-02 (รอบที่ 2)
+**ขอบเขต:** repo `rust-backend/` (Rust + Axum + SeaORM + PostgreSQL) และ repo `central-api-frontend/` (React 19 + Vite + antd 6)
+**ที่อยู่เอกสาร:** `rust-backend/docs/` — path ของ backend ในเอกสารนี้อ้างจาก root ของ `rust-backend/`
+
+---
+
+## 1. บทสรุป (TL;DR)
+
+รอบนี้แก้ **integration blockers** ฝั่ง backend และ **UI ที่ error/พัง** ฝั่ง frontend จนทั้งสองโปรเจกต์ build ผ่านและ test ผ่านทั้งหมด:
+
+| ตรวจสอบ | ก่อน | หลัง |
+|---|---|---|
+| `cargo check --workspace` | ผ่าน (แต่ inventory v1 ไม่มี) | ✅ **0 error** |
+| `cargo test --workspace` | 66 passed | ✅ **67 passed / 0 failed** |
+| `npx tsc -b` (frontend) | ❌ **24 error** | ✅ **0 error** |
+| `npm run build` (frontend) | ❌ ไม่ผ่าน | ✅ **built in 78s** (dist 1.23 MB) |
+
+**ยังไม่ปิด:** HRM REST (20 stub), auth middleware, หน้า frontend ที่ยังว่าง 4 หน้า, Stock Issue (Outbound) → รายละเอียดใน §5
+
+> **รอบที่ 2 (ต่อจากรอบแรก):** purchase repository เขียนจริงครบ 12 method, GR → ตัดสต็อกจริง + อัปเดต PO, หน้า Inbound/PR/PO/GR ต่อ API จริงแล้ว, แก้ table name ใน migration ที่ไม่ตรงกับ entity (bug ที่ทำให้ทุก query พังเมื่อมี DB จริง) — ดู §2.3
+
+---
+
+## 2. รอบนี้ทำอะไรไปแล้ว
+
+### 2.1 Backend (`rust-backend/`)
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| B1 | **สร้าง Inventory v1 API ใหม่ทั้งชุด** (frontend เรียกอยู่แต่ backend ไม่มีโค้ดเลย) | `src/modules/inventory/src/application/stock_service.rs` (ใหม่, 589 บรรทัด)<br>`src/modules/inventory/src/presentation/rest/stock_handler.rs` (ใหม่, 211)<br>`src/modules/inventory/src/infrastructure/db/stock.rs` (ใหม่, 105) | 5 endpoint: `GET /api/v1/inventory`, `/balance`, `/transactions`, `POST /adjust`, `/transfer` |
+| B2 | **DB transaction + row lock + idempotency จริง** | `stock_service.rs` | ทุก write อยู่ใน `db.begin()`; ล็อกด้วย `SELECT … FOR UPDATE` (`lock_exclusive`), transfer ล็อกตามลำดับ `warehouse_id` กัน deadlock; `X-Idempotency-Key` เก็บใน `inventory_transactions.idempotency_key` แล้ว replay คืนค่าเดิมไม่บวกซ้ำ |
+| B3 | **แก้ route syntax ที่ทำให้ `/:id` ไม่ match** | `inventory`, `job_order`, `data_center` → `presentation/rest/handler.rs` | เปลี่ยน `"/{id}"` → `"/:id"` (axum 0.7) — เดิม `PUT/DELETE /:id` ของ 3 โมดูลนี้เรียกไม่ติดเลย |
+| B4 | **mount transfer module** | `src/main.rs` | `.nest("/api/v1/transfers", …)` + เพิ่ม `transfer` เป็น dependency ใน `src/Cargo.toml` (เดิม module ครบแต่ไม่ถูก compile เข้า binary ด้วยซ้ำ) |
+| B5 | **`GET /api/auth/me`** | `src/main.rs` | ถอด Bearer token → คืน `{username, role, modules}` (frontend เรียก endpoint นี้มานานแล้ว) |
+| B6 | **login คืน role/modules** | `src/main.rs` | `LoginResponse` เพิ่ม `username`, `role`, `modules` |
+| B7 | **เปิดใช้ `with-rust_decimal`** | `src/modules/inventory/Cargo.toml` | จำเป็นเพราะตาราง `inventory_levels/inventory_transactions` ใช้คอลัมน์ `decimal` |
+| B8 | **regression test กัน route พังซ้ำ** | `stock_handler.rs` (`v1_route_table_builds`) | axum panic ทันทีถ้า path syntax ผิด → test นี้จับได้โดยไม่ต้องมี DB |
+| B9 | **smoke test script** | `scripts/smoke_inventory.sh` (ใหม่, รันได้) | ไล่ health → login → me → สร้าง warehouse/SKU → adjust (+100) → replay idempotency key → transfer → อ่าน balance/ledger → ต้อง rejected ตอนติดลบ (409) |
+
+### 2.2 Frontend (`central-api-frontend/`)
+
+| # | อาการที่เจอ | การแก้ |
+|---|---|---|
+| F1 | **Dashboard พังเงียบ**: เรียก `api.getSystemOverview()` ซึ่งไม่มีอยู่จริง → ถูก catch ทิ้ง ขึ้น 0 ตลอด | เปลี่ยนเป็น `api.get<SystemOverview>('/api/reports/system-overview')` |
+| F2 | **หน้า Outbound พังทั้งหน้า** (ขาว): ใช้ `RefreshCw`, `Plus`, `FileText` โดยไม่ import | เพิ่ม import จาก `lucide-react` + ลบ import ที่ไม่ใช้ 5 ตัว |
+| F3 | **ปุ่ม/ฟิลด์ SKU ใน AdjustStock ใช้งานไม่ได้จริง**: เป็น `Input` ข้อความอิสระ แต่ API ต้องการ `sku_id` (UUID) | เปลี่ยนเป็น `Select` ที่ดึงจาก `useSKU()` (แสดง `sku_code - name`, ค้นหาได้) |
+| F4 | **ปรับลดสต็อกไม่ได้**: `parser` ของ InputNumber ตัดเครื่องหมาย `-` ทิ้ง (`replace(/^[+-]/,'')`) | เอาการตัด sign ออก → ใส่ค่าติดลบได้ตามที่ label บอก ("จำนวนที่ปรับ (+/-)") |
+| F5 | **`role` หลัง login เป็น `undefined`** (TS error + เมนู/สิทธิ์ผิด) | เพิ่ม `role/username/modules` ใน `AuthResponse` + เก็บลง `localStorage` (`user_role`, `username`, `user_modules`) |
+| F6 | **purchase เรียก path ที่ backend ไม่มี** (`/api/v1/purchase-requisitions` ฯลฯ) | แก้เป็น `/api/v1/purchase/requisitions|orders|receipts` (ตรงกับ route จริง 12 เส้น) |
+| F7 | **`getById` คืน `undefined`**: service ประกาศ type เป็น envelope `{sku}` แต่ backend คืน object เปล่า | แก้ `skuService/warehouseService/supplierService.getById` คืน entity ตรง ๆ + ปรับ hook 3 ตัว |
+| F8 | **ตาราง "หน่วย" ไม่มีในใบ PO/GR** (ค่า `unit` ถูกเก็บแต่ไม่แสดง/แก้ไม่ได้) | เพิ่มคอลัมน์หน่วย (Select ใน PO, read-only label ใน GR) |
+| F9 | **ข้อมูล mock ทำให้เข้าใจผิดว่าทำงานจริง** | ใส่ `Alert` เตือนบนหน้า Inbound / Outbound ว่าเป็นข้อมูลตัวอย่างและยังไม่ต่อ API |
+| F10 | **build ไม่ผ่าน** (19 unused imports + `React` import เกินใน 8 ไฟล์) | ลบ import ที่ไม่ใช้ทั้งหมด → `tsc` 0 error |
+
+---
+
+## 2.3 รอบที่ 2 — purchase + stock integration (ต่อจาก §2.1/§2.2)
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| B10 | **purchase repository เขียนจริงครบ 12 method** (เดิม 12 TODO ที่ `Ok(())` เฉย ๆ = ไม่บันทึกอะไรเลย) | `purchase/src/infrastructure/db/entity.rs` (ใหม่, 6 entity)<br>`purchase/src/infrastructure/db/mod.rs` (เขียนใหม่ 600+ บรรทัด) | header + line items เขียนใน `db.begin()` เดียวกัน; update = update header + replace line items; list ใช้ query เดียวต่อตาราง (ไม่ N+1); unique violation → `RepositoryError::Duplicate` |
+| B11 | **เพิ่ม `GRStatus::from_str`** ที่หายไป | `purchase/src/domain/entity.rs` | เดิมมีแต่ `as_str` → map จาก DB ไม่ได้ |
+| B12 | **GR → ตัดสต็อกจริง** | `inventory/src/application/stock_service.rs`, `purchase/src/application/service.rs`, `src/main.rs` | `adjust()` รับ `Option<StockReference>`; GR แต่ละบรรทัดเรียก `adjust` ด้วย `reference_type=GOODS_RECEIPT`, `reference_id=gr.id`, idempotency key `<gr_number>:<sku_id>` → กดซ้ำไม่บวกสต็อกซ้ำ |
+| B13 | **GR → อัปเดต PO** (received_quantity + status) | `purchase/src/application/service.rs` | บวก `received_quantity` ต่อ SKU แล้วเปลี่ยนสถานะเป็น `PARTIALLY_RECEIVED` / `RECEIVED` + ตั้ง `received_at` |
+| B14 | **แก้ table name ใน migration ไม่ตรงกับ entity** 🔴 | `migration/src/m20240101_00000[1-7]*.rs` | migration สร้าง `warehouse`/`sku`/`supplier`/`inventory_level` (เอกพจน์) แต่ entity ประกาศ `warehouses`/`skus`/`suppliers`/`inventory_levels` → **ทุก query จะ fail ด้วย `relation does not exist` ทันทีที่ต่อ DB จริง**; แก้ด้วย `#[iden = "..."]` ระดับ enum |
+| B15 | **เพิ่ม integrity constraints ของสต็อก** (P1.5) | `migration/src/m20240102_000001_stock_constraints.rs` (ใหม่) | unique `(sku_id, warehouse_id)` บน `inventory_levels` (กันแถวซ้ำที่ทำให้ row-lock ผิด), unique `idempotency_key` (partial), CHECK `quantity >= 0`, CHECK `quantity <> 0` ของ transaction, index `(sku_id, created_at DESC)` |
+| B16 | **seed data** (P0.4) | `scripts/seed_demo.sql` (ใหม่) | 2 คลัง, 5 SKU, 3 supplier, 6 แถว stock — รันซ้ำได้ (`ON CONFLICT DO NOTHING`) |
+| B17 | **`.gitignore`** | `.gitignore` (ใหม่) | กัน `target/` 20,147 ไฟล์ไม่ให้ถูก track เพิ่ม (ยังต้อง `git rm -r --cached target` เอง) |
+
+**Frontend (รอบที่ 2)**
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| F11 | **`purchaseService` แก้ให้ตรง contract จริง** | `api/purchaseService.ts` (เขียนใหม่) | เดิมคาด envelope `{pr}`/`{data,total}` และส่ง `items` — backend คืน entity เปล่า/array เปล่า และรับ `line_items`; status เปลี่ยนเป็น `UPPER_SNAKE_CASE` |
+| F12 | **`usePurchase` ปรับตาม service** | `hooks/usePurchase.ts` | list คืน array, create/get คืน entity, เพิ่ม `rejectPR`, `approvePR` ส่ง `approver_id` จาก `localStorage` |
+| F13 | **`CreatePRDrawer` ต่อ API จริง** | `drawers/CreatePRDrawer.tsx` | เลือก SKU จาก `useSKU()` จริง (เดิมพิมพ์ข้อความอิสระ), เพิ่มคลังสินค้า (`useWarehouse()`), ส่ง `line_items` จริง; ลบช่อง priority/required_date ที่ backend ไม่รองรับ (เดิมทำให้เข้าใจผิดว่าบันทึกได้) |
+| F14 | **`CreatePODrawer` ต่อ API จริง** | `drawers/CreatePODrawer.tsx` | supplier จาก `useSupplier()` (ลบ mock 3 ราย), เพิ่มคลังสินค้า, `order_date` = วันนี้, ส่ง `line_items` |
+| F15 | **`GoodsReceiptDrawer` ต่อ API จริง** | `drawers/GoodsReceiptDrawer.tsx` | PO dropdown ดึงจาก `/purchase/orders` จริง (ลบ mock PO 2 ใบ), line items มาจาก `po.line_items` + ชื่อ SKU จาก `useSKU()`, คลังจริง, `received_by` = user ที่ login |
+| F16 | **หน้า Inbound ใช้ข้อมูลจริง** | `Inbound/Inbound.tsx` (เขียนใหม่) | ลบ mock 3 ชุด + Alert "ข้อมูลตัวอย่าง", 3 แท็บอ่านจาก `usePurchase()`, map ชื่อคลัง/เลข PO, ปุ่มรีเฟรชเรียก API จริง |
+| F17 | **หน้า PR list ใช้ drawer จริง** | `Inbound/PurchaseRequisition/PurchaseRequisition.tsx` | เดิมยิง `createPR({items: []})` (payload ผิด + PR ว่างเปล่า) → เปลี่ยนไปเปิด `CreatePRDrawer` + ปุ่มอนุมัติ/ไม่อนุมัติ |
+| F18 | **`types/purchase.ts`** | `types/purchase.ts` | เดิมประกาศ type ซ้ำและไม่ตรง backend → re-export จาก `api/purchaseService` เพื่อให้มีแหล่งเดียว |
+
+**ผลตรวจรอบที่ 2**
+```bash
+cd rust-backend && CARGO_TARGET_DIR=/home/sandboxuser/workspace/target cargo check --workspace   # 0 error
+cd central-api-frontend && npx tsc -b && npm run build                                        # 0 error, built in 1m 12s
+```
+
+---
+
+## 2.4 รอบที่ 3 — HRM leave REST ครบ 20 route (P1.1)
+
+ก่อนรอบนี้: domain + application พร้อม แต่ **repository ทั้ง 6 ตัวเป็น stub** (`Ok(None)` / `Ok(vec![])` ทุก method) และ **REST ทั้ง 20 route ตอบ `"Not implemented yet"`** → ทั้งโมดูล HRM ไม่เคยบันทึกข้อมูลอะไรลง DB เลย
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| H1 | **SeaORM entity สำหรับตาราง leave 6 ตาราง** | `hrm/src/infrastructure/db/leave_entity.rs` (ใหม่) | `leave_types`, `leave_balances`, `leave_requests`, `leave_approvals`, `approval_chains`, `notifications` (คอลัมน์ `type` เป็น keyword → map ด้วย `column_name`; `read_at/delivered_at/created_at` เป็น `timestamptz` → `DateTime<FixedOffset>`) |
+| H2 | **implement repository จริง 6 ตัว (~55 method)** | `hrm/src/infrastructure/db/repository.rs` (เขียนใหม่ 1,000+ บรรทัด) | เดิมทุก method เป็น placeholder; ใหม่ใช้ SeaORM จริงทั้งหมด + `lock_exclusive()` ใน `find_for_update` (ใช้ใน transaction ของ approval) + map unique violation → `Duplicate` |
+| H3 | **ลบไฟล์ repository ซ้ำที่ไม่ถูก compile** | `hrm/src/infrastructure/db/leave_repository.rs` (ลบ) | 527 บรรทัดที่ไม่เคยอยู่ใน module tree (dead code ที่ทำให้เข้าใจว่ามี implementation แล้ว) |
+| H4 | **application service สำหรับ use case ที่ไม่ใช่ approval** | `hrm/src/application/leave_service.rs` (ใหม่ 700+ บรรทัด) | leave type CRUD (ลบ = soft delete), balance list + auto-create จาก `default_days`, สร้างคำขอลา (ตรวจ notice period / max consecutive / ช่วงวันทับซ้อน / reserve pending days / สร้าง approval rows จาก chain / แจ้งเตือนผู้อนุมัติคนแรก), แก้/ยกเลิกคำขอ, approval history, notifications |
+| H5 | **REST handler 20 route** | `hrm/src/presentation/rest/handler.rs` (เขียนใหม่) | map DTO ↔ service ครบ + `AppError` แยก code ตาม domain error (เช่น `OVERLAPPING_LEAVE` 409, `INSUFFICIENT_BALANCE` 409) |
+| H6 | 🔴 **แก้ bug: อนุมัติไม่ได้เมื่อยอดคงเหลือถูกจองเต็ม** | `hrm/src/domain/leave_balance.rs`, `hrm/src/application/approval_service.rs` | `approve()` เดิมเรียก `can_deduct()` + `deduct()` ซึ่งเทียบกับ `available_days()` ที่ถูกหัก pending ไปแล้ว → คำขอที่จองเต็มวงเงินจะ **approve ไม่ผ่านเสมอ**; เพิ่ม `consume_pending()` (pending → used โดยไม่เช็คซ้ำ) |
+| H7 | **migration constraints ของ HRM** | `migration/src/m20240102_000002_hrm_constraints.rs` (ใหม่) | unique `(employee, leave_type, year)` ของ balance, unique `(request, level)` + `(request, approver)` ของ approval, unique `(employee, leave_type, level)` ของ chain + index ที่ใช้บ่อย |
+| H8 | **identity ชั่วคราว** | `handler.rs` | ยังไม่มี auth middleware → resolve จาก header `X-Employee-Id` → query `?employee_id=`/`?approver_id=` → fallback พนักงาน active คนแรก |
+| H9 | **seed + smoke script** | `scripts/seed_demo.sql`, `scripts/smoke_hrm.sh` (ใหม่) | seed 3 พนักงาน / 4 leave type / approval chain 2 ระดับ / balance ปีนี้; smoke ไล่ 8 ขั้นจนถึง approve 2 ระดับ + ตรวจ pending→used + notification |
+
+---
+
+## 2.5 รอบที่ 4 — Auth middleware (P1.2) + JWT_SECRET บังคับ (P1.4)
+
+ก่อนรอบนี้: **ทุก endpoint เปิดสาธารณะ** (ไม่มี middleware เลย) และ secret fallback เป็น `dev_secret_key`
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| A1 | **middleware `require_auth`** | `src/auth.rs` (ใหม่ ~380 บรรทัด) | ตรวจ Bearer token → ใส่ `AuthUser(Claims)` + `common::RequestUser` ลง request extensions; public เฉพาะ `/health`, `/api`, `/api/auth/login`, OPTIONS; error แยก `TOKEN_EXPIRED` / `INVALID_TOKEN` |
+| A2 | **middleware `require_module` (role guard)** | `src/auth.rs` | map path → module (`/api/v1/purchase`→`purchase`, `/api/modules/hrm`→`hrm`, …); admin ผ่านหมด; `readonly` อ่านได้ทุก module แต่เขียนไม่ได้; role อื่นต้องมี module ใน token |
+| A3 | **แยก public / protected router** | `src/main.rs` | `protected_routes.layer(require_module).layer(from_fn_with_state(require_auth))` — เลเยอร์ที่ใส่ทีหลังรันก่อน ดังนั้น auth ทำงานก่อน guard |
+| A4 | **ผูก login กับ employee** | `src/main.rs`, `src/auth.rs` | Claims เพิ่ม `employee_id` (optional, `serde(default)`); ตอน login หา employee จาก `employee_number` → email → email local-part |
+| A5 | **HRM ใช้ identity จาก token** | `hrm/.../rest/handler.rs`, `common/src/auth_context.rs` (ใหม่) | เลิกใช้ "พนักงาน active คนแรก" (ช่องโหว่สวมรอย); employee มาจาก token, `admin` เท่านั้นที่ override ด้วย `X-Employee-Id` / query param ได้ |
+| A6 | **JWT_SECRET บังคับ** | `validate_jwt_secret` ใน `src/main.rs` | ปฏิเสธ start ถ้า secret ว่าง / < 32 ตัว / เป็น placeholder (`dev_secret_key`, `change-me`, …) + `docker-compose.yml` บังคับ `${JWT_SECRET:?…}` + `.env.example` |
+| A7 | **ซ่อม CORS/Compose ที่จะพังเมื่อใช้ token** | `src/config.rs`, `docker-compose.yml` | allowed headers เพิ่ม `X-Employee-Id`, `X-Request-Time` (frontend ส่งอยู่แล้วแต่ preflight เคย block) และแก้ `DATABASE_URL` ที่ชี้ port 5434 (host) แทน 5432 (ใน network) |
+| A8 | **ปรับ smoke script + frontend** | `scripts/smoke_{inventory,hrm}.sh`, `api/axiosInstance.ts`, `LoginForm.tsx` | script แนบ token ทุก call (และ login ก่อนเริ่ม), frontend เก็บ `employee_id` ลง localStorage ตอน login + ล้างตอน logout |
+
+**ผลตรวจรอบที่ 4**
+```bash
+cargo check --workspace --all-targets    # 0 error
+cargo test --bin central-api auth::      # 6 passed
+npx tsc -b                               # 0 error (frontend)
+```
+
+> ⚠️ **ผลกระทบ**: ต้อง export `JWT_SECRET` ก่อนรัน backend ทุกครั้ง ไม่งั้น start ไม่ขึ้น
+> ```bash
+> export JWT_SECRET=$(openssl rand -hex 32)
+> ```
+
+---
+
+## 2.6 รอบที่ 5 — Users table (P1.3) + หน้า HRM (P2.4)
+
+### P1.3 — เลิก hardcode credential
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| U1 | ตาราง `users` (username unique, password_hash, role, modules jsonb, employee_id, is_active, last_login_at) | `migration/src/m20240103_000001_create_users_table.rs` (ใหม่) | แทน match `("admin","admin123") => …` ที่อยู่ใน `main.rs` |
+| U2 | PBKDF2-HMAC-SHA256 (210k รอบ, salt 16 byte) + constant-time compare | `common/src/password.rs` (ใหม่) | sandbox ไม่มี crate `bcrypt`/`argon2` ใน registry → ใช้ `ring` (ตัวเดียวกับ jsonwebtoken) + `subtle` |
+| U3 | entity + query `users` | `src/users.rs` (ใหม่) | `find_active_by_username`, `touch_last_login`, `create_user` |
+| U4 | `login` อ่านจาก DB + verify hash + ใส่ `employee_id` จาก user row | `src/main.rs` | error เดิม (401) เมื่อ user ไม่มี/ปิดใช้งาน/รหัสผิด |
+| U5 | CLI สำหรับสร้าง hash | `src/bin/hash_password.rs` (ใหม่) | `cargo run --bin hash-password -- 'MyPassword'` (`--allow-weak` สำหรับ seed) |
+| U6 | seed user 5 บัญชี + ผูก `hrm_mgr` → EMP-003 | `scripts/seed_demo.sql` | hash ถูกตรวจแล้วว่าตรงกับรหัสเดิม (`admin123`, `inv123`, …) |
+| U7 | smoke script ตรวจ auth/authz | `scripts/smoke_auth.sh` (ใหม่) | public/401/รหัสผิด/403 ตาม module/readonly อ่านได้แต่เขียนไม่ได้/admin override |
+
+### P2.4 — หน้า HRM
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| H10 | service ครอบ 21 endpoint (เพิ่ม `GET /employees`) | `src/api/hrmService.ts` (ใหม่) | types ตรงกับ DTO ฝั่ง Rust |
+| H11 | hook จัดการ state + error แยกกรณี 403 | `src/hooks/useLeave.ts` (ใหม่) | `forbidden` flag → แสดงคำอธิบายว่าไม่มีสิทธิ์/ไม่ผูก employee |
+| H12 | หน้า HRM 5 แท็บ + การ์ดสรุป + modal ไม่อนุมัติ | `src/components/Hrm/Hrm.tsx` (ใหม่) | ยอดวันลา / คำขอของฉัน (ยกเลิกได้) / รออนุมัติ (อนุมัติ-ไม่อนุมัติ) / ประวัติ / แจ้งเตือน (อ่านแล้ว/อ่านทั้งหมด) |
+| H13 | drawer ยื่นคำขอลา | `src/components/Hrm/drawers/CreateLeaveDrawer.tsx` (ใหม่) | เลือกประเภทลา → แสดง notice period/เพดานวัน/จำนวนระดับอนุมัติ, คำนวณวันทำการอัตโนมัติ, เลือกผู้อนุมัติเมื่อยังไม่มี chain |
+| H14 | เปิด route `/hrm` | `App.tsx` | แทน placeholder |
+| H15 | `GET /api/modules/hrm/employees` | `hrm/.../rest/handler.rs` | ให้ UI เลือกผู้อนุมัติ/แสดงชื่อได้ |
+
+**ผลตรวจรอบที่ 5**
+```bash
+cargo check --workspace --all-targets   # 0 error
+cargo test -p common                    # 4 passed (hash/verify/wrong/malformed/short)
+npx tsc -b                              # 0 error
+npm run build                           # ✓ built in 1m 10s
+```
+
+---
+
+## 2.7 รอบที่ 6 — JobOrder + DataCenter + งานเก็บกวาด (P2.2, P2.3, P3)
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| J1 | **หน้า JobOrder** | `components/JobOrder/JobOrder.tsx`, `api/jobOrderService.ts`, `hooks/useJobOrders.ts` | list / create / delete + นับตามสถานะ + แปลง priority 0-3 เป็นป้ายภาษาไทย |
+| J2 | **หน้า DataCenter** | `components/DataCenter/DataCenter.tsx`, `api/dataCenterService.ts`, `hooks/useDataCenters.ts` | list / create / delete + การ์ดสรุปความจุ/การใช้งาน + progress bar |
+| J3 | route รับ path ทั้งมี/ไม่มี trailing slash | `job_order/.../handler.rs`, `data_center/.../handler.rs` | เดิมลงทะเบียนเฉพาะ `"/"` → `/api/modules/job-orders` (ไม่มี `/`) ตอบ 404 |
+| J4 | **code-split frontend** | `App.tsx` | `React.lazy` + `Suspense` ต่อหน้า → entry bundle เหลือ ~69 KB (เดิม 1.23 MB ก้อนเดียว), build 21s (เดิม 70s) |
+| J5 | **`openapi.yaml` เขียนใหม่** | `openapi.yaml` | 53 path / 38 schema ตรงกับโค้ดจริง + auth/authorization/error codes (เดิม 5 path) |
+| J6 | **untrack `target/`** | `.gitignore`, git index | `git rm -r --cached target` → repo เหลือ 210 ไฟล์ที่ track (เดิม 20,357) |
+| J7 | **untrack `.env`** 🔴 | git index | `.env` ถูก commit ไปแล้วใน `70cb6985` (มี `JWT_SECRET` + รหัส DB) → `git rm --cached .env`; **ควร rotate secret** |
+| J8 | ลบ dead code ที่ไม่เคยถูก compile | `hrm/src/tests/`, `common/src/{error,types}.rs` | ไม่ได้อยู่ใน module tree มาก่อน |
+
+**ผลตรวจรอบที่ 6**
+```bash
+cargo check --workspace --all-targets   # 0 error
+cargo test -p common                    # 4 passed
+npx tsc -b                              # 0 error
+npm run build                           # ✓ built in 21.84s (entry 69 KB + chunk ต่อหน้า)
+yaml-rust2 parse openapi.yaml           # OK (1 document)
+```
+
+---
+
+## 2.8 รอบที่ 7 — Stock Issue endpoint (P2.5) + เอกสาร Flow
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| I1 | **`POST /api/v1/inventory/issue`** | `inventory/.../application/stock_service.rs`, `.../rest/stock_handler.rs` | `IssueRequest` (quantity เป็นบวกเสมอ + reference_type/id/number), `StockReference::issue()` → `transaction_type="Issue"`, prefix `ISS`; ภายในเรียก `adjust()` ด้วย delta ติดลบ จึงได้ row lock + idempotency + guard สต็อกติดลบเหมือนเดิม |
+| I2 | **หน้า Outbound ใช้ข้อมูลจริง** | `components/Inventory/Outbound/Outbound.tsx` (เขียนใหม่) | ลบ mock 3 ชุด + Alert; ตารางอ่าน ledger `transaction_type=Issue` (มี pagination จาก server), modal เบิกจ่ายมี SKU/คลัง/จำนวน/เหตุผล/เอกสารอ้างอิง, การ์ดสรุป เบิกวันนี้/รวม/ทั้งหมด |
+| I3 | เพิ่ม `Issue` / `GoodsReceipt` ใน union type ฝั่ง FE | `api/inventoryService.ts`, `types/inventory.ts` | กัน type ไม่ตรงกับ ledger จริง |
+| I4 | `openapi.yaml` เพิ่ม `/inventory/issue` | `openapi.yaml` | 54 path |
+| I5 | **เอกสาร Flow/Process** | `PROCESS_FLOW.md` (ใหม่, ~720 บรรทัด) | ภาพรวมสถาปัตยกรรม, anatomy ของ 1 request, flow ของ auth/master data/inventory/purchase/HRM, playbook "เริ่มงานแต่ละส่วนยังไง", ตาราง endpoint ↔ ไฟล์ ↔ ตาราง DB, กับดักที่เจอมาแล้ว |
+
+**ผลตรวจรอบที่ 7**
+```bash
+cargo check --workspace --all-targets   # 0 error
+npx tsc -b                              # 0 error
+npm run build                           # ✓ built in 22.20s
+```
+
+---
+
+## 3. หลักฐานการตรวจสอบ (รอบแรก)
+
+```bash
+# backend
+cd rust-backend
+CARGO_TARGET_DIR=/home/sandboxuser/workspace/target cargo check --workspace   # 0 error
+CARGO_TARGET_DIR=/home/sandboxuser/workspace/target cargo test  --workspace   # 67 passed, 0 failed
+bash -n scripts/smoke_inventory.sh                                           # syntax ok
+
+# frontend
+cd central-api-frontend
+npm install                                                                  # ติดตั้ง deps ครบ (typescript/vite/antd/react เดิมหาย)
+npx tsc -b                                                                   # 0 error
+npm run build                                                                # ✓ built in 1m 18s
+```
+
+> **หมายเหตุสภาพแวดล้อม:** sandbox นี้เป็น 9p mount (ไดรฟ์ Windows) ทำให้ cargo เขียน fingerprint แล้ว fail ด้วย `os error 22` — ต้องรันด้วย
+> `CARGO_TARGET_DIR=/home/sandboxuser/workspace/target` (ext4 volume) เสมอ
+> และใน sandbox **ไม่มี PostgreSQL server** (มีแต่ client) จึงยังไม่ได้รัน `smoke_inventory.sh` แบบ end-to-end
+
+---
+
+## 4. สถานะปัจจุบัน แยกตามชั้น
+
+| ชั้น | สถานะ |
+|---|---|
+| **Backend: warehouse / sku / supplier** | ✅ CRUD + pagination ต่อ DB จริง |
+| **Backend: inventory v1** | ✅ balance / adjust / **issue** / transfer / ledger + idempotency (ยังไม่ผ่าน smoke test เพราะไม่มี DB ใน sandbox) |
+| **Backend: transfers** | ✅ mount แล้ว (เดิมไม่ถูกใช้) |
+| **Backend: purchase** | ✅ domain + 12 routes + **repository เขียน DB จริงครบ 12 method** (รอบ 2) |
+| **Backend: goods receipt** | ✅ บันทึก GR → เพิ่มสต็อกใน `inventory_levels` → อัปเดต `received_quantity` + สถานะ PO (รอบ 2) |
+| **Backend: HRM (leave)** | ✅ **20 REST route ต่อ DB จริง** (รอบ 3) — repository เขียนครบ 6 ตัว, มี migration constraints, ยังขาด auth middleware (§6 ข้อ 8) |
+| **Backend: auth** | ⏳ มี `/api/auth/login` + `/api/auth/me` แต่ **ยังไม่มี middleware** → ทุก endpoint เปิดสาธารณะ, secret fallback `dev_secret_key`, user hardcode |
+| **Frontend: Login / Dashboard / Layout** | ✅ ใช้งานได้จริง |
+| **Frontend: Inventory (balance/log/adjust/transfer, SKU, Warehouse)** | ✅ ต่อ API จริง (ต้องมี DB + seed data) |
+| **Frontend: Inbound / PR / PO / GR** | ✅ ต่อ API จริงแล้ว (รอบ 2) — ไม่มี mock เหลือในเส้นทางนี้ |
+| **Frontend: Outbound (Stock Issue)** | ✅ **ต่อ API จริงแล้ว** (รอบ 7): `POST /api/v1/inventory/issue` + ตารางอ่านจาก ledger |
+| **Frontend: HRM (leave)** | ✅ **ต่อ API จริงแล้ว** (รอบ 5): ยอดวันลา / คำขอลา / รออนุมัติ / ประวัติ / แจ้งเตือน |
+| **Frontend: JobOrder / DataCenter** | ✅ **ต่อ API จริงแล้ว** (รอบ 6): list + create + delete |
+| **Frontend: Reports** | ⏳ ยังเป็น placeholder (เลื่อนไว้ตามที่ตกลง) |
+
+---
+
+## 5. แผนงานต่อไป
+
+### P0 — ปิดช่องที่ทำให้ "ดูเหมือนทำงาน แต่ไม่ทำงาน" (~2 วัน)
+
+| # | งาน | ไฟล์ | เกณฑ์ผ่าน |
+|---|---|---|---|
+| P0.1 | รัน `scripts/smoke_inventory.sh` กับ PostgreSQL 16 จริง แล้วแก้บั๊กที่เจอ | `scripts/smoke_inventory.sh` | script จบด้วย `ALL SMOKE CHECKS PASSED` |
+| ~~P0.2~~ | ~~implement purchase repository 12 methods~~ | ✅ **เสร็จรอบ 2** (`purchase/infrastructure/db/{entity,mod}.rs`) | — |
+| ~~P0.3~~ | ~~wire 3 drawer + ตาราง Inbound เข้ากับ `purchaseService`~~ | ✅ **เสร็จรอบ 2** | — |
+| ~~P0.4~~ | ~~seed data~~ | ✅ **เสร็จรอบ 2** (`scripts/seed_demo.sql`) | — |
+
+### P1 — Backend ที่ยังเป็น stub (~1 สัปดาห์)
+
+| # | งาน | ไฟล์ | หมายเหตุ |
+|---|---|---|---|
+| ~~P1.1~~ | ~~HRM REST 20 route~~ | ✅ **เสร็จรอบ 3** (`hrm/.../rest/handler.rs`, `application/leave_service.rs`, `infrastructure/db/{leave_entity,repository}.rs`) | ต้องรัน `scripts/smoke_hrm.sh` กับ DB จริง |
+| ~~P1.2~~ | ~~auth middleware + role guard~~ | ✅ **เสร็จรอบ 4** (`src/auth.rs`, `src/main.rs`, `common/src/auth_context.rs`) | `/health`, `/api`, `/api/auth/login` เท่านั้นที่เป็น public |
+| ~~P1.3~~ | ~~ย้าย user จาก hardcode → ตาราง `users` + hash~~ | ✅ **เสร็จรอบ 5** (`m20240103_000001_create_users_table`, `src/users.rs`, `common/src/password.rs`) | PBKDF2-HMAC-SHA256 (ring) แทน bcrypt เพราะ sandbox ไม่มี crate bcrypt/argon2 |
+| ~~P1.4~~ | ~~`JWT_SECRET` required~~ | ✅ **เสร็จรอบ 4** (`validate_jwt_secret` ใน `src/main.rs`) | start ไม่ขึ้นถ้า secret ว่าง / สั้นกว่า 32 ตัว / เป็น placeholder |
+| ~~P1.5~~ | ~~CHECK constraint `quantity >= 0` + unique/idempotency index~~ | ✅ **เสร็จรอบ 2** (`m20240102_000001_stock_constraints`) | ยังเหลือ FK `inventory_levels` → `skus`/`warehouses` |
+
+### P2 — หน้า frontend ที่ยังไม่มี (~1 สัปดาห์)
+
+| # | หน้า | ต้องมี |
+|---|---|---|
+| P2.1 | `Reports` | ใช้ `/api/reports/*` ที่ backend มีอยู่แล้ว (4 endpoint) — เร็วที่สุด |
+| ~~P2.2~~ | ~~`JobOrder`~~ | ✅ **เสร็จรอบ 6** (`components/JobOrder/*`, `api/jobOrderService.ts`, `hooks/useJobOrders.ts`) |
+| ~~P2.3~~ | ~~`DataCenter`~~ | ✅ **เสร็จรอบ 6** (`components/DataCenter/*`, `api/dataCenterService.ts`, `hooks/useDataCenters.ts`) + การ์ดสรุปความจุ |
+| ~~P2.4~~ | ~~`HRM` (leave)~~ | ✅ **เสร็จรอบ 5** (`components/Hrm/*`, `api/hrmService.ts`, `hooks/useLeave.ts`) |
+| ~~P2.5~~ | ~~`stock issue` (Outbound)~~ | ✅ **เสร็จรอบ 7** — เลือกทำ **endpoint แยก** `POST /api/v1/inventory/issue` (reuse adjust ภายใน) |
+
+### P3 — คุณภาพ / ops (~3 วัน)
+
+- อัปเดต `openapi.yaml` (ปัจจุบัน 5 paths, เก่ากว่าโค้ดมาก) — แนะนำ generate จาก utoipa
+- CI: `cargo check/test` + `tsc -b` + `oxlint` + `npm run build` + smoke script
+- `.gitignore` — ตอนนี้ git track `target/` **20,147 ไฟล์** (repo บวม)
+- ลบของซ้ำ: `nginx.conf` (root, เวอร์ชันเก่า), `session_ai/wednesday.example*`, `central-api-frontend/dist`
+- E2E (Playwright) 3 flow: login → adjust → transfer
+
+| 6 | **Purchase numbering** — รูปแบบเลขเอกสาร PR/PO/GR | ⚠️ ตอนนี้ใช้ `rand` (`PR-YYYYMMDD-####`) → ชนกันแล้วได้ 500 จาก unique constraint |
+| 7 | **PR/PO field ที่ยังไม่มีใน backend** — `priority`, `required_date`, discount | ถอดออกจากฟอร์มชั่วคราว |
+
+### ลำดับที่แนะนำ (หลังรอบ 2)
+
+```
+P0.1 (ต้องมี DB) → P2.1 (Reports, เห็นผลเร็ว) → P3
+(ที่เหลือ: HRM UI ต่อยอด เช่น หน้าตั้ง approval chain, users management)
+```
+
+---
+
+## 6. ต้องตัดสินใจก่อนลงมือ (blocking decisions)
+
+1. **Stock Issue (Outbound)** — ใช้ adjust ติดลบ + `reference_type=ISSUE` หรือสร้าง endpoint `/api/v1/inventory/issue` แยก?
+2. **Purchase numbering** — รูปแบบเลขเอกสาร PR/PO/GR (เช่น `PR-YYYYMM-####`) และใครเป็นคนออกเลข (service หรือ DB sequence)
+3. **Auth scope** — ล็อกทุก `/api/v1/*` ทันที หรือทยอยเปิดทีละโมดูล
+4. **Multi-tenant / warehouse scope** — `Claims.warehouse_access` มีอยู่แล้วแต่ยังไม่ถูกใช้: ต้องบังคับที่ระดับ query หรือไม่
+5. **Mock UI** — ✅ ลบ mock ออกจากเส้นทาง Inbound/PR/PO/GR แล้ว (รอบ 2); เหลือ Outbound ที่รอข้อ 1
+6. **PR ที่ backend ยังไม่มี field** — `priority`, `required_date`, ส่วนลดต่อบรรทัด (PO): จะเพิ่มลง domain+migration หรือตัดออกจาก UI ถาวร? (ตอนนี้ถอดออกจากฟอร์มแล้ว)
+7. **Purchase numbering** — `generate_*_number()` ใช้ `rand` → โอกาสชนกันแล้วได้ 500 จาก unique constraint: เปลี่ยนเป็น DB sequence ต่อเดือน / `MAX(number)+1` ใน transaction ดี?
+8. **HRM identity** — ก่อนมี auth middleware (P1.2) ผมใช้ header `X-Employee-Id` + fallback พนักงาน active คนแรก: ยอมรับได้ชั่วคราวหรือให้บังคับ header อย่างเดียว (403 ถ้าไม่ส่ง)?
+9. **หลักการหักวันลา** — ตอนสร้างคำขอจะ reserve เป็น `pending_days` ทันที: ถ้าองค์กรต้องการหักเฉพาะตอนอนุมัติ ต้องเปลี่ยน flow
+10. **`reports` module** — `/api/reports/*` ถูก guard ด้วย module `inventory` อยู่: ต้องมี module `reports` แยก หรือให้ทุก role ที่มี module ใดก็ได้อ่านได้?
+
+---
+
+## 7. วิธีรัน / ตรวจสอบระบบ
+
+```bash
+# 1) ทั้งระบบ (ต้องมี Docker + PostgreSQL)
+docker compose up -d --build
+open http://localhost:3000            # frontend (nginx proxy /api -> api:8080)
+curl -s localhost:8080/health
+
+# 2) backend smoke test
+./scripts/smoke_inventory.sh
+
+# 3) dev แยกส่วน
+cd rust-backend && CARGO_TARGET_DIR=/home/sandboxuser/workspace/target cargo run
+cd central-api-frontend && npm run dev     # http://localhost:3000 (proxy ไป 8080)
+```
+
+Demo users (ยัง hardcode อยู่ใน `main.rs`): `admin/admin123`, `inv_mgr/inv123`, `purchase_mgr/purchase123`, `hrm_mgr/hrm123`, `readonly/read123`
+
+---
+
+## 8. ไฟล์ที่แก้ในรอบนี้
+
+**Backend (3 ไฟล์ใหม่, 10 ไฟล์แก้)**
+```
++ src/modules/inventory/src/application/stock_service.rs
++ src/modules/inventory/src/presentation/rest/stock_handler.rs
++ src/modules/inventory/src/infrastructure/db/stock.rs
++ scripts/smoke_inventory.sh
+~ src/main.rs                      (inventory v1, transfers, auth/me, login role)
+~ src/Cargo.toml                   (dep: transfer)
+~ src/modules/inventory/Cargo.toml (with-rust_decimal)
+~ src/modules/inventory/src/{lib.rs, application/mod.rs, infrastructure/db/mod.rs,
+                             presentation/mod.rs, presentation/rest/mod.rs}
+~ src/modules/inventory/src/presentation/rest/handler.rs   ({id} → :id)
+~ src/modules/job_order/src/presentation/rest/handler.rs   ({id} → :id)
+~ src/modules/data_center/src/presentation/rest/handler.rs ({id} → :id)
+~ Cargo.lock
+```
+
+**Frontend (19 ไฟล์แก้)**
+```
+~ src/api/axiosInstance.ts            (AuthResponse + role/modules)
+~ src/api/purchaseService.ts          (path 11 จุด)
+~ src/api/{sku,supplier,warehouse}Service.ts   (getById คืน entity)
+~ src/hooks/{useSKU,useSupplier,useWarehouse}.ts
+~ src/components/Dashboard/Dashboard.tsx
+~ src/components/Login/LoginForm/LoginForm.tsx
+~ src/components/Inventory/Inbound/Inbound.tsx
+~ src/components/Inventory/Outbound/Outbound.tsx
+~ src/components/Inventory/List/InventoryList.tsx
+~ src/components/Inventory/components/InventoryFilters.tsx
+~ src/components/Inventory/drawers/{AdjustStock,CreatePR,CreatePO,GoodsReceipt,TransferStock}Drawer.tsx
+```
+
+---
+
+## 9. ความเสี่ยง / ข้อควรระวัง
+
+- **ยังไม่มี DB ใน sandbox** → โค้ด inventory v1 ผ่านแค่ compile + unit test; ต้องรัน `smoke_inventory.sh` บนเครื่องที่มี PostgreSQL 16 ก่อนถือว่าปิดงาน
+- **redeem ผิดพลาดได้ถ้า idempotency key ซ้ำ**: key มาจาก frontend (`crypto.randomUUID()` ต่อ request) — ถ้า user กดซ้ำจะได้ key ใหม่ → ระบบถือเป็นรายการใหม่ (ถูกต้องตามสเปก แต่ควรเพิ่ม unique index `(idempotency_key)` ใน DB เพื่อกันชนกันในระดับ constraint)
+- **`inventory_levels` ไม่มี FK** ไปที่ `skus`/`warehouses` ใน migration เดิม → เพิ่ม FK ใน P1.5 จะช่วยกันข้อมูลกำพร้า
+- **frontend bundle 1.23 MB** (ยังไม่ code-split) → ควรทำ dynamic import ตอนทำ P2
+- ~~`.git` track `target/` 20,147 ไฟล์~~ → ✅ แก้แล้ว (untrack + ล้าง history; repo เหลือ 520 KB)
