@@ -252,7 +252,7 @@ async fn main() -> anyhow::Result<()> {
         .map(|s| s.as_str())
         .collect();
 
-    let allow_origin: AllowOrigin = if cors_origins.iter().any(|o| *o == "*") {
+    let allow_origin: AllowOrigin = if cors_origins.contains(&"*") {
         tower_http::cors::AllowOrigin::any()
     } else {
         let origin_values: Vec<HeaderValue> =

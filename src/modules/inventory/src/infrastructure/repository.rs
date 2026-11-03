@@ -24,7 +24,7 @@ impl PostgresInventoryRepository {
             .await
             .map_err(RepositoryError::Database)?;
 
-        Ok(result.map(|m| model_to_domain(m)))
+        Ok(result.map(model_to_domain))
     }
 
     pub async fn save(&self, item: &InventoryItem) -> Result<(), RepositoryError> {

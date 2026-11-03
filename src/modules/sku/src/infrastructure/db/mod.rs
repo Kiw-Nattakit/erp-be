@@ -76,7 +76,7 @@ impl SkuRepository for PostgresSkuRepository {
         let result = Entity::find_by_id(id)
             .one(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -89,7 +89,7 @@ impl SkuRepository for PostgresSkuRepository {
             .filter(Column::SkuCode.eq(code.value()))
             .one(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -99,7 +99,7 @@ impl SkuRepository for PostgresSkuRepository {
             .order_by_asc(Column::SkuCode)
             .all(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -110,7 +110,7 @@ impl SkuRepository for PostgresSkuRepository {
             .order_by_asc(Column::SkuCode)
             .all(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -125,7 +125,7 @@ impl SkuRepository for PostgresSkuRepository {
             .order_by_asc(Column::SkuCode)
             .all(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -135,7 +135,7 @@ impl SkuRepository for PostgresSkuRepository {
         active_model
             .insert(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -144,7 +144,7 @@ impl SkuRepository for PostgresSkuRepository {
         active_model
             .update(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -153,7 +153,7 @@ impl SkuRepository for PostgresSkuRepository {
         Entity::delete_by_id(id)
             .exec(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -162,7 +162,7 @@ impl SkuRepository for PostgresSkuRepository {
             .filter(Column::SkuCode.eq(code.value()))
             .count(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(count > 0)
     }

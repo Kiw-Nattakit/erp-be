@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Status of a leave request
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LeaveStatus {
+    #[default]
     Pending,
     Approved,
     Rejected,
@@ -49,12 +50,6 @@ impl LeaveStatus {
     }
 }
 
-impl Default for LeaveStatus {
-    fn default() -> Self {
-        Self::Pending
-    }
-}
-
 impl std::fmt::Display for LeaveStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.as_str())
@@ -62,8 +57,9 @@ impl std::fmt::Display for LeaveStatus {
 }
 
 /// Approval status for each approval level
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ApprovalStatus {
+    #[default]
     Pending,
     Approved,
     Rejected,
@@ -95,12 +91,6 @@ impl ApprovalStatus {
     }
 }
 
-impl Default for ApprovalStatus {
-    fn default() -> Self {
-        Self::Pending
-    }
-}
-
 impl std::fmt::Display for ApprovalStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.as_str())
@@ -108,8 +98,9 @@ impl std::fmt::Display for ApprovalStatus {
 }
 
 /// Notification types for leave management
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum NotificationType {
+    #[default]
     LeaveRequestSubmitted,
     LeaveApproved,
     LeaveRejected,
@@ -145,12 +136,6 @@ impl NotificationType {
             Self::ApprovalRequired => "APPROVAL_REQUIRED",
             Self::ApprovalCompleted => "APPROVAL_COMPLETED",
         }
-    }
-}
-
-impl Default for NotificationType {
-    fn default() -> Self {
-        Self::LeaveRequestSubmitted
     }
 }
 

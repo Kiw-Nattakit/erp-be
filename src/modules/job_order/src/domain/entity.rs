@@ -69,13 +69,13 @@ impl JobOrder {
 
     pub fn change_status(&mut self, new_status: JobOrderStatus) -> Result<(), DomainError> {
         // Validate transition
-        let valid = match (self.status, new_status) {
-            (JobOrderStatus::Pending, JobOrderStatus::InProgress) => true,
-            (JobOrderStatus::Pending, JobOrderStatus::Cancelled) => true,
-            (JobOrderStatus::InProgress, JobOrderStatus::Completed) => true,
-            (JobOrderStatus::InProgress, JobOrderStatus::Cancelled) => true,
-            _ => false,
-        };
+        let valid = matches!(
+            (self.status, new_status),
+            (JobOrderStatus::Pending, JobOrderStatus::InProgress)
+                | (JobOrderStatus::Pending, JobOrderStatus::Cancelled)
+                | (JobOrderStatus::InProgress, JobOrderStatus::Completed)
+                | (JobOrderStatus::InProgress, JobOrderStatus::Cancelled)
+        );
 
         if !valid {
             return Err(DomainError::InvalidStatusTransition);

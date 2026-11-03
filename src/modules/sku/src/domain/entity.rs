@@ -295,7 +295,7 @@ mod tests {
         let q1 = Quantity::new(10).unwrap();
         let q2 = Quantity::new(5).unwrap();
 
-        assert_eq!((q1.clone() + q2.clone()).value(), 15);
+        assert_eq!((q1 + q2).value(), 15);
         assert_eq!((q1 - q2).value(), 5);
         assert!(Quantity::new(-1).is_err());
     }

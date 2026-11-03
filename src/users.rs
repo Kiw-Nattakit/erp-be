@@ -91,12 +91,7 @@ pub async fn create_user(
         username: Set(username.trim().to_lowercase()),
         password_hash: Set(password_hash.to_string()),
         role: Set(role.to_string()),
-        modules: Set(Json::Array(
-            modules
-                .into_iter()
-                .map(|module| Json::String(module))
-                .collect(),
-        )),
+        modules: Set(Json::Array(modules.into_iter().map(Json::String).collect())),
         employee_id: Set(employee_id),
         is_active: Set(true),
         last_login_at: Set(None),

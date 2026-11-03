@@ -121,7 +121,7 @@ mod tests {
 
         assert_eq!(warehouse.code, "WH001");
         assert_eq!(warehouse.name, "Main Warehouse");
-        assert_eq!(warehouse.is_active, true);
+        assert!(warehouse.is_active);
     }
 
     #[test]
@@ -144,9 +144,9 @@ mod tests {
         let mut warehouse =
             Warehouse::new("WH001".to_string(), "Main Warehouse".to_string(), None).unwrap();
 
-        assert_eq!(warehouse.is_active, true);
+        assert!(warehouse.is_active);
         warehouse.deactivate();
-        assert_eq!(warehouse.is_active, false);
+        assert!(!warehouse.is_active);
     }
 
     #[test]

@@ -1,0 +1,3 @@
+# โดเมนมี "restore()" ที่รับ argument ตรงกับคอลัมน์ใน DB (ใช้ตอน map จาก SeaORM model)
+# การแยกเป็น struct ย่อยจะทำให้ mapping อ่านยากขึ้นโดยไม่ได้อะไร → ผ่อนเฉพาะ lint นี้
+too-many-arguments-threshold = 16

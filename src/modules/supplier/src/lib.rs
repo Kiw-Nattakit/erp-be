@@ -1,5 +1,8 @@
 //! Supplier Module
 
+// `Supplier::new` / `update` รับ field ตรงกับ entity (8 ตัว) — แยกเป็น struct
+// ย่อยจะทำให้เรียกใช้ง่ายน้อยลงโดยไม่ได้อะไร
+#![allow(clippy::too_many_arguments)]
 pub mod application;
 pub mod domain;
 pub mod infrastructure;

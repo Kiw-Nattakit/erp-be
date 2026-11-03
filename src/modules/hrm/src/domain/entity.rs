@@ -4,18 +4,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum EmployeeStatus {
+    #[default]
     Active,
     Inactive,
     OnLeave,
     Terminated,
-}
-
-impl Default for EmployeeStatus {
-    fn default() -> Self {
-        EmployeeStatus::Active
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

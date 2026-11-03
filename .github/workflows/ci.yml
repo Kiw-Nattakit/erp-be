@@ -1,0 +1,91 @@
+name: backend-ci
+
+on:
+  push:
+    branches: [master, main, develop]
+  pull_request:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt · clippy · check · test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+        working-directory: src
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+        working-directory: src
+
+      - name: check
+        run: cargo check --workspace --all-targets
+        working-directory: src
+
+      - name: test
+        run: cargo test --workspace
+        working-directory: src
+
+  migrations:
+    name: migrations apply cleanly (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: central_api
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/central_api
+      JWT_SECRET: ci-secret-for-tests-only-32-chars-min
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+
+      - name: Boot the API (runs migrations)
+        run: |
+          cargo build --bin central-api
+          ./target/debug/central-api &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/health && break
+            sleep 2
+          done
+          curl -sf http://localhost:8080/health
+        working-directory: src
+
+      - name: Seed demo data
+        run: psql "$DATABASE_URL" -f scripts/seed_demo.sql
+
+      - name: Smoke tests
+        run: |
+          ./scripts/smoke_auth.sh
+          ./scripts/smoke_inventory.sh
+          ./scripts/smoke_hrm.sh

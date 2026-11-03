@@ -78,7 +78,7 @@ impl SupplierRepository for PostgresSupplierRepository {
         let result = Entity::find_by_id(id)
             .one(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -91,7 +91,7 @@ impl SupplierRepository for PostgresSupplierRepository {
             .filter(Column::SupplierCode.eq(code.value()))
             .one(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -101,7 +101,7 @@ impl SupplierRepository for PostgresSupplierRepository {
             .order_by_asc(Column::Name)
             .all(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -112,7 +112,7 @@ impl SupplierRepository for PostgresSupplierRepository {
             .order_by_asc(Column::Name)
             .all(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -122,7 +122,7 @@ impl SupplierRepository for PostgresSupplierRepository {
         active_model
             .insert(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -131,7 +131,7 @@ impl SupplierRepository for PostgresSupplierRepository {
         active_model
             .update(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -140,7 +140,7 @@ impl SupplierRepository for PostgresSupplierRepository {
         Entity::delete_by_id(id)
             .exec(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
         Ok(())
     }
 
@@ -152,7 +152,7 @@ impl SupplierRepository for PostgresSupplierRepository {
             .filter(Column::SupplierCode.eq(code.value()))
             .count(&self.db)
             .await
-            .map_err(|e| crate::domain::RepositoryError::Database(e))?;
+            .map_err(crate::domain::RepositoryError::Database)?;
 
         Ok(count > 0)
     }

@@ -70,7 +70,7 @@ impl TransferRepository for PostgresTransferRepository {
         let result = Entity::find_by_id(id)
             .one(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -83,7 +83,7 @@ impl TransferRepository for PostgresTransferRepository {
             .filter(Column::TransferNumber.eq(number))
             .one(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
     }
@@ -93,7 +93,7 @@ impl TransferRepository for PostgresTransferRepository {
             .order_by_desc(Column::CreatedAt)
             .all(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -107,7 +107,7 @@ impl TransferRepository for PostgresTransferRepository {
             .order_by_desc(Column::CreatedAt)
             .all(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(results.into_iter().map(model_to_domain).collect())
     }
@@ -133,7 +133,7 @@ impl TransferRepository for PostgresTransferRepository {
         active_model
             .insert(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(())
     }
@@ -159,7 +159,7 @@ impl TransferRepository for PostgresTransferRepository {
         active_model
             .update(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
 
         Ok(())
     }
@@ -168,7 +168,7 @@ impl TransferRepository for PostgresTransferRepository {
         Entity::delete_by_id(id)
             .exec(&self.db)
             .await
-            .map_err(|e| RepositoryError::Database(e))?;
+            .map_err(RepositoryError::Database)?;
         Ok(())
     }
 }

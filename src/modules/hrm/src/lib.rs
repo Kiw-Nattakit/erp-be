@@ -8,6 +8,9 @@
 //! - Multi-level approval workflow
 //! - Notification system
 
+// ค่า enum ของโดเมนมี `from_str(&str) -> Self` แบบ lenient (ไม่คืน Result)
+// ซึ่งตั้งใจให้ต่างจาก `std::str::FromStr` → ปิด lint นี้ทั้ง crate
+#![allow(clippy::should_implement_trait)]
 pub mod application;
 pub mod domain;
 pub mod infrastructure;
