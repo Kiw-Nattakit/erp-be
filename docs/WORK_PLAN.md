@@ -262,6 +262,38 @@ npx tsc -b / npx oxlint src    # 0 error / 0 warning
 
 ---
 
+## 2.11 รอบที่ 10 — ปิดวงจร Job Order
+
+ก่อนรอบนี้ Job Order ทำได้แค่ create / get / list / delete — `change_status()` มีใน domain
+(พร้อม unit test) แต่ **ไม่มี endpoint ไหนเรียก** → งานทุกใบค้างที่ `pending` ตลอด
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| JO1 | **application service** | `job_order/src/application/service.rs` (ใหม่) | `list(status)` / `get` / `create` / `update` / `change_status` / `delete` — handler เลิกแตะ repository ตรง (ตรง pattern module อื่น) |
+| JO2 | **`PUT /:id/status`** | `presentation/rest/handler.rs` | เปลี่ยนสถานะตาม state machine ของ domain; สถานะไม่รู้จัก → 400, กระโดดข้าม → 409 `INVALID_STATUS_TRANSITION` |
+| JO3 | **`PUT /:id`** (แก้รายละเอียด) | handler + `domain::JobOrder::update_details()` | แก้ title / description / priority ได้เฉพาะใบที่ `pending` หรือ `in_progress` |
+| JO4 | **`description` ใช้งานได้จริง** | entity/DTO/UI | เดิมมีคอลัมน์แต่ไม่มีทางกรอก; เพิ่มใน create/update + แสดงใต้หัวข้องาน |
+| JO5 | **`?status=` filter + เรียงใหม่→เก่า** | repository/service/handler | ตรวจสถานะผิด → 400 พร้อมข้อความบอกค่าที่ใช้ได้ |
+| JO6 | **กันเลขที่ซ้ำที่ service** | `find_by_order_number()` | ก่อนหน้านี้ชนที่ DB แล้วได้ 500; ตอนนี้ 400 พร้อมข้อความชัด |
+| JO7 | **error mapping ที่มีความหมาย** | handler `HandlerError` | 400 `INVALID_TITLE` / 400 `VALIDATION_ERROR` / 404 `NOT_FOUND` / 409 `INVALID_STATUS_TRANSITION` |
+| JO8 | **UI วงจรงาน** | `components/JobOrder/JobOrder.tsx` (เขียนใหม่) | ปุ่ม ▶ เริ่มงาน / ✓ ปิดงาน / ⛔ ยกเลิก แสดงตาม `ALLOWED_TRANSITIONS`, modal แก้ไข, ช่องรายละเอียด, การ์ดนับ 4 สถานะ, ตัวกรองสถานะ |
+| JO9 | **เอกสาร** | `docs/PROCESS_FLOW.md` §10, `openapi.yaml` | flow + state machine + ตาราง error; OpenAPI เพิ่ม `PUT /:id` และ `PUT /:id/status` (57 path) |
+
+**ผลตรวจรอบที่ 10**
+```bash
+cargo fmt --all -- --check   # clean
+cargo clippy -D warnings     # 0 warning
+cargo test --workspace       # 74 passed
+npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
+```
+
+**ยังค้างของ Job Order** (บันทึกไว้ใน PROCESS_FLOW §10.1)
+- `assignee_id` / `due_date` — ยังไม่มีผู้รับผิดชอบ/กำหนดเสร็จ
+- ตัดสต็อกต่อใบงาน (endpoint `/inventory/issue` รองรับ reference แล้ว แต่ยังไม่เรียกจาก job order)
+- pagination ฝั่ง server
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash
@@ -300,7 +332,7 @@ npm run build                                                                # �
 | **Frontend: Inbound / PR / PO / GR** | ✅ ต่อ API จริงแล้ว (รอบ 2) — ไม่มี mock เหลือในเส้นทางนี้ |
 | **Frontend: Outbound (Stock Issue)** | ✅ **ต่อ API จริงแล้ว** (รอบ 7): `POST /api/v1/inventory/issue` + ตารางอ่านจาก ledger |
 | **Frontend: HRM (leave)** | ✅ **ต่อ API จริงแล้ว** (รอบ 5): ยอดวันลา / คำขอลา / รออนุมัติ / ประวัติ / แจ้งเตือน |
-| **Frontend: JobOrder / DataCenter** | ✅ **ต่อ API จริงแล้ว** (รอบ 6): list + create + delete |
+| **Frontend: JobOrder / DataCenter** | ✅ **ต่อ API จริงแล้ว** (รอบ 6) + **วงจรสถานะครบ** (รอบ 10): create → start → complete/cancel, edit |
 | **Frontend: Reports** | ⏳ ยังเป็น placeholder (เลื่อนไว้ตามที่ตกลง) |
 
 ---

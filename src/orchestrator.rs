@@ -115,7 +115,7 @@ pub async fn get_system_overview(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let job_orders = state
         .job_order_repo
-        .list()
+        .list(None)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let data_centers = state
@@ -179,7 +179,7 @@ pub async fn get_job_order_report(
 ) -> Result<Json<JobOrderReport>, StatusCode> {
     let orders = state
         .job_order_repo
-        .list()
+        .list(None)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(JobOrderReport {

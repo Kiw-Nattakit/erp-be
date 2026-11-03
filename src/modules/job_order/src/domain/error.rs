@@ -10,6 +10,10 @@ pub enum DomainError {
     InvalidStatusTransition,
     #[error("Item not found: {0}")]
     ItemNotFound(String),
+    #[error("Validation: {0}")]
+    Validation(String),
+    #[error("Duplicate: {0}")]
+    Duplicate(String),
 }
 
 #[derive(Debug, Error)]

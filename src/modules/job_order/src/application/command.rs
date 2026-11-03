@@ -19,6 +19,8 @@ impl From<DomainError> for CommandError {
             DomainError::InvalidStatusTransition => {
                 CommandError::Validation("Invalid status transition".to_string())
             }
+            DomainError::Validation(msg) => CommandError::Validation(msg),
+            DomainError::Duplicate(msg) => CommandError::Validation(msg),
         }
     }
 }
@@ -34,9 +36,10 @@ impl CreateJobOrderCommand {
 
     pub fn execute(&self) -> Result<JobOrder, CommandError> {
         let priority = Priority::from(&self.dto);
-        JobOrder::new(
+        JobOrder::with_description(
             self.dto.order_number.clone(),
             self.dto.title.clone(),
+            self.dto.description.clone(),
             priority,
         )
         .map_err(CommandError::from)

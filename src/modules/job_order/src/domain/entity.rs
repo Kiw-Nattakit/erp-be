@@ -23,6 +23,17 @@ impl JobOrderStatus {
             JobOrderStatus::Cancelled => "cancelled",
         }
     }
+
+    /// แปลงจาก string ที่รับมาจาก API/DB (รับทั้ง snake_case และชื่อ enum)
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_lowercase().as_str() {
+            "pending" => Some(JobOrderStatus::Pending),
+            "in_progress" | "inprogress" => Some(JobOrderStatus::InProgress),
+            "completed" | "done" => Some(JobOrderStatus::Completed),
+            "cancelled" | "canceled" => Some(JobOrderStatus::Cancelled),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +42,21 @@ pub enum Priority {
     Normal = 1,
     High = 2,
     Critical = 3,
+}
+
+impl Priority {
+    pub fn as_i32(&self) -> i32 {
+        *self as i32
+    }
+
+    pub fn from_i32(value: i32) -> Self {
+        match value {
+            0 => Priority::Low,
+            1 => Priority::Normal,
+            2 => Priority::High,
+            _ => Priority::Critical,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +77,15 @@ impl JobOrder {
         title: String,
         priority: Priority,
     ) -> Result<Self, DomainError> {
+        Self::with_description(order_number, title, None, priority)
+    }
+
+    pub fn with_description(
+        order_number: String,
+        title: String,
+        description: Option<String>,
+        priority: Priority,
+    ) -> Result<Self, DomainError> {
         if title.trim().is_empty() {
             return Err(DomainError::InvalidTitle);
         }
@@ -59,12 +94,40 @@ impl JobOrder {
             id: Uuid::new_v4(),
             order_number,
             title: title.trim().to_string(),
-            description: None,
+            description: description
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             status: JobOrderStatus::Pending,
             priority,
             created_at: now,
             updated_at: now,
         })
+    }
+
+    /// แก้ไขรายละเอียดได้ตราบใดที่งานยังไม่จบ/ไม่ถูกยกเลิก
+    pub fn update_details(
+        &mut self,
+        title: String,
+        description: Option<String>,
+        priority: Priority,
+    ) -> Result<(), DomainError> {
+        if matches!(
+            self.status,
+            JobOrderStatus::Completed | JobOrderStatus::Cancelled
+        ) {
+            return Err(DomainError::InvalidStatusTransition);
+        }
+        if title.trim().is_empty() {
+            return Err(DomainError::InvalidTitle);
+        }
+
+        self.title = title.trim().to_string();
+        self.description = description
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        self.priority = priority;
+        self.updated_at = Utc::now();
+        Ok(())
     }
 
     pub fn change_status(&mut self, new_status: JobOrderStatus) -> Result<(), DomainError> {

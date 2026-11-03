@@ -1049,7 +1049,13 @@ paths:
   /api/modules/job-orders:
     get:
       tags: [job-orders]
-      summary: List job orders
+      summary: List job orders (สร้างล่าสุดก่อน)
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, in_progress, completed, cancelled]
       responses:
         '200':
           description: Job orders
@@ -1058,23 +1064,27 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/JobOrder' }
+        '400':
+          description: Unknown status value
     post:
       tags: [job-orders]
-      summary: Create a job order
+      summary: Create a job order (status = pending)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [order_number, title, priority]
+              required: [order_number, title]
               properties:
                 order_number: { type: string, example: JO-2026-001 }
-                title: { type: string }
+                title: { type: string, example: ซ่อมบำรุงเครื่องจักร ไลน์ 3 }
+                description: { type: string, nullable: true }
                 priority:
                   type: integer
                   minimum: 0
                   maximum: 3
+                  default: 1
                   description: 0=Low, 1=Normal, 2=High, 3=Critical
       responses:
         '201':
@@ -1082,6 +1092,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/JobOrder' }
+        '400': { description: Title ว่าง / ข้อมูลไม่ถูกต้อง }
+        '409': { description: เลขที่ใบสั่งงานซ้ำ }
 
   /api/modules/job-orders/{id}:
     parameters:
@@ -1090,13 +1102,72 @@ paths:
       tags: [job-orders]
       summary: Get a job order
       responses:
-        '200': { description: Job order }
+        '200':
+          description: Job order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobOrder' }
         '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [job-orders]
+      summary: Update title / description / priority
+      description: แก้ได้เฉพาะใบที่ยัง `pending` หรือ `in_progress`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string, nullable: true }
+                priority: { type: integer, minimum: 0, maximum: 3 }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobOrder' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: INVALID_STATUS_TRANSITION — ใบจบ/ยกเลิกแล้วแก้ไม่ได้ }
     delete:
       tags: [job-orders]
       summary: Delete a job order
       responses:
         '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/modules/job-orders/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [job-orders]
+      summary: Change status (state machine)
+      description: |
+        transition ที่อนุญาต:
+        `pending → in_progress | cancelled`,
+        `in_progress → completed | cancelled`;
+        สถานะปลายทาง `completed` / `cancelled` เปลี่ยนต่อไม่ได้
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [pending, in_progress, completed, cancelled]
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobOrder' }
+        '400': { description: ไม่รู้จักสถานะที่ส่งมา }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: INVALID_STATUS_TRANSITION }
 
   # ---------------------------------------------------------------------------
   # Data centers
@@ -1650,10 +1721,13 @@ components:
         id: { type: string, format: uuid }
         order_number: { type: string }
         title: { type: string }
+        description: { type: string, nullable: true }
         status:
           type: string
           enum: [pending, in_progress, completed, cancelled]
         priority: { type: integer, minimum: 0, maximum: 3 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
 
     DataCenter:
       type: object

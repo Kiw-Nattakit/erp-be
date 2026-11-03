@@ -36,6 +36,7 @@ use inventory::presentation::create_v1_router as inventory_v1_router;
 
 use job_order::infrastructure::PostgresJobOrderRepository;
 use job_order::presentation::create_router as job_order_router;
+use job_order::JobOrderService;
 
 use data_center::infrastructure::PostgresDataCenterRepository;
 use data_center::presentation::create_router as data_center_router;
@@ -207,7 +208,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Routes
     let inventory_routes = inventory_router(inventory_repo.clone());
-    let job_order_routes = job_order_router(job_order_repo.clone());
+    let job_order_service = std::sync::Arc::new(JobOrderService::new(job_order_repo.clone()));
+    let job_order_routes = job_order_router(job_order_service);
     let data_center_routes = data_center_router(data_center_repo.clone());
     let hrm_routes = hrm_router(
         db.clone(),

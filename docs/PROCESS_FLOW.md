@@ -515,27 +515,101 @@ PUT  /notifications/read-all              → 204
 
 ## 10. Flow: Job Order / Data Center / Reports
 
+### 10.1 Job Order — วงจรงานครบ (module `job_order`)
+
+**โครงสร้าง**: มี application service แล้ว (`JobOrderService`) — handler ไม่แตะ repository ตรง ๆ
+
 ```
-Job Order   /api/modules/job-orders
-  GET    /            → JobOrder[]                    (module job_order)
-  POST   /            ← {order_number, title, priority 0-3}
-  GET    /:id         → JobOrder
-  DELETE /:id         → 204
-
-Data Center /api/modules/data-centers
-  GET    /            → DataCenter[] (มี usage_percentage คำนวณจาก capacity)
-  POST   /            ← {name, location, capacity}
-  GET    /:id , DELETE /:id
-
-Reports     /api/reports/*
-  GET /system-overview | /inventory | /job-orders | /data-centers | /hrm
-      → orchestrator.rs รวมข้อมูลข้าม module (module guard = inventory)
+domain/entity.rs        JobOrder + JobOrderStatus + Priority
+                        ├─ new()/with_description()   validate title, status = pending
+                        ├─ update_details()           แก้ title/description/priority
+                        └─ change_status()            บังคับ state machine
+application/service.rs  list / get / create / update / change_status / delete
+                        └─ ตรวจเลขซ้ำ (find_by_order_number) ก่อน insert
+infrastructure/         SeaORM model `job_orders` + repository (list/status filter, update)
+presentation/rest/      handler 6 route + map error → 400/404/409
 ```
 
-UI: `components/JobOrder/JobOrder.tsx`, `components/DataCenter/DataCenter.tsx` (ทั้งคู่ lazy-loaded)
-Reports ยังเป็น placeholder
+**State machine**
 
----
+```
+                 ┌──────────────────────────────► cancelled
+                 │                                   ▲
+   pending ──────┴──► in_progress ──────────────────┘
+                          │
+                          └──────► completed
+
+เปลี่ยนจาก completed / cancelled ต่อไม่ได้ (409 INVALID_STATUS_TRANSITION)
+```
+
+**Endpoint**
+
+| Method | Path | ผล |
+|---|---|---|
+| GET | `/api/modules/job-orders?status=` | list (เรียงใหม่→เก่า, กรองสถานะได้) |
+| POST | `/api/modules/job-orders` | สร้าง → `201`, status = `pending`, เลขซ้ำ → `409` |
+| GET | `/api/modules/job-orders/:id` | ดูใบเดียว |
+| PUT | `/api/modules/job-orders/:id` | แก้ title/description/priority (เฉพาะ pending/in_progress) |
+| PUT | `/api/modules/job-orders/:id/status` | เปลี่ยนสถานะตาม state machine |
+| DELETE | `/api/modules/job-orders/:id` | ลบ (`404` ถ้าไม่มี) |
+
+**Flow: สร้าง → เริ่ม → ปิด**
+
+```
+UI (components/JobOrder/JobOrder.tsx)
+  │  1) กด "สร้างใบสั่งงาน" → POST /api/modules/job-orders
+  │       body {order_number, title, description?, priority}
+  ▼
+require_auth → require_module("job_order")
+  ▼
+JobOrderService::create
+  ├─ JobOrder::with_description(...)     title ว่าง → 400 INVALID_TITLE
+  ├─ find_by_order_number() ซ้ำ?         → 400 VALIDATION_ERROR
+  └─ repo.save()                          → INSERT job_orders (status=pending)
+  ▼
+201 JobOrderResponse {id, order_number, title, description, status, priority,
+                      created_at, updated_at}
+  ▼
+UI แสดงปุ่มตาม ALLOWED_TRANSITIONS[status] (ซ่อนปุ่มที่ไม่ valid)
+
+ 2) กด ▶ "เริ่มงาน"   → PUT /:id/status {"status":"in_progress"}
+      change_status() ตรวจ transition → UPDATE status + updated_at
+      ปุ่มที่เหลือเปลี่ยนเป็น "ปิดงาน" / "ยกเลิก"
+ 3) กด ✓ "ปิดงาน"     → PUT /:id/status {"status":"completed"} → จบ (แก้/เปลี่ยนต่อไม่ได้)
+ 3') กด ⛔ "ยกเลิก"   → PUT /:id/status {"status":"cancelled"}
+```
+
+**Error ที่ frontend ต้องรับ**
+
+| HTTP | code | เกิดเมื่อ |
+|---|---|---|
+| 400 | `INVALID_TITLE` | title ว่าง/มีแต่ช่องว่าง |
+| 400 | `VALIDATION_ERROR` | เลขที่ซ้ำ, สถานะที่ไม่รู้จัก |
+| 404 | `NOT_FOUND` | ไม่พบ id |
+| 409 | `INVALID_STATUS_TRANSITION` | กระโดดข้ามสถานะ (เช่น pending → completed) หรือแก้ใบที่จบแล้ว |
+
+**ที่ยังไม่ผูกกัน (จงใจให้เป็นงานรอบถัดไป)**
+
+- `assignee_id` / `due_date` — ยังไม่มีผู้รับผิดชอบและกำหนดเสร็จ
+- การตัดสต็อก: ยังไม่เชื่อมกับ `POST /api/v1/inventory/issue`
+  (endpoint issue รองรับ `reference_type=JOB_ORDER` + `reference_id` อยู่แล้ว — แค่ยังไม่มี UI/การเรียกจาก job order)
+- pagination ฝั่ง server (ตอนนี้คืนทั้งหมด)
+
+### 10.2 Data Center (`/api/modules/data-centers`)
+
+```
+GET    /            → DataCenter[] (มี usage_percentage = current_usage / capacity)
+POST   /            ← {name, location, capacity}
+GET    /:id , DELETE /:id
+```
+UI: `components/DataCenter/DataCenter.tsx` (การ์ดสรุปความจุ + progress bar ต่อแถว)
+
+### 10.3 Reports (`/api/reports/*`, module guard = `inventory`)
+
+```
+GET /system-overview | /inventory | /job-orders | /data-centers | /hrm
+```
+`orchestrator.rs` รวมข้อมูลข้าม module — หน้า UI ยังเป็น placeholder (P2.1)
 
 ## 11. Playbook: เริ่มงานกับแต่ละส่วน
 

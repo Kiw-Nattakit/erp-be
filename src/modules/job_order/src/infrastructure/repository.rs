@@ -1,6 +1,8 @@
 //! PostgreSQL Repository Implementation
 
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+};
 use uuid::Uuid;
 
 use super::db::Entity;
@@ -28,6 +30,19 @@ impl PostgresJobOrderRepository {
         Ok(result.map(model_to_domain))
     }
 
+    pub async fn find_by_order_number(
+        &self,
+        order_number: &str,
+    ) -> Result<Option<JobOrder>, RepositoryError> {
+        let result = Entity::find()
+            .filter(super::db::entity::Column::OrderNumber.eq(order_number))
+            .one(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
+
+        Ok(result.map(model_to_domain))
+    }
+
     pub async fn save(&self, order: &JobOrder) -> Result<(), RepositoryError> {
         let active_model = domain_to_active(order);
         active_model
@@ -45,9 +60,25 @@ impl PostgresJobOrderRepository {
         Ok(())
     }
 
-    pub async fn list(&self) -> Result<Vec<JobOrder>, RepositoryError> {
-        let results = Entity::find()
-            .order_by_asc(super::db::entity::Column::CreatedAt)
+    pub async fn update(&self, order: &JobOrder) -> Result<(), RepositoryError> {
+        domain_to_active(order)
+            .update(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
+        Ok(())
+    }
+
+    pub async fn list(
+        &self,
+        status: Option<JobOrderStatus>,
+    ) -> Result<Vec<JobOrder>, RepositoryError> {
+        let mut query = Entity::find();
+        if let Some(status) = status {
+            query = query.filter(super::db::entity::Column::Status.eq(status.as_str()));
+        }
+
+        let results = query
+            .order_by_desc(super::db::entity::Column::CreatedAt)
             .all(&self.db)
             .await
             .map_err(RepositoryError::Database)?;
@@ -69,12 +100,7 @@ fn model_to_domain(model: super::db::Model) -> JobOrder {
             "cancelled" => JobOrderStatus::Cancelled,
             _ => JobOrderStatus::Pending,
         },
-        priority: match model.priority {
-            0 => Priority::Low,
-            1 => Priority::Normal,
-            2 => Priority::High,
-            _ => Priority::Critical,
-        },
+        priority: Priority::from_i32(model.priority),
         created_at: model.created_at,
         updated_at: model.updated_at,
     }

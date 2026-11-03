@@ -1,117 +1,152 @@
-//! REST API Handlers
+//! REST API Handlers — Job Order
+//!
+//! - `GET    /`              list (กรอง `?status=` ได้)
+//! - `POST   /`              สร้างใบสั่งงาน
+//! - `GET    /:id`           ดูใบเดียว
+//! - `PUT    /:id`           แก้หัวข้อ/รายละเอียด/ความสำคัญ
+//! - `PUT    /:id/status`    เปลี่ยนสถานะ (ตาม state machine ใน domain)
+//! - `DELETE /:id`           ลบ
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, put},
     Json, Router,
 };
 use serde::Deserialize;
+use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::application::command::CreateJobOrderCommand;
-use crate::application::dto::{CreateJobOrderDto, JobOrderResponse};
-use crate::infrastructure::PostgresJobOrderRepository;
+use crate::application::dto::{
+    CreateJobOrderDto, JobOrderResponse, UpdateJobOrderDto, UpdateJobOrderStatusDto,
+};
+use crate::application::JobOrderService;
+use crate::domain::DomainError;
 
-pub type AppState = PostgresJobOrderRepository;
+#[derive(Clone)]
+pub struct AppState {
+    pub service: Arc<JobOrderService>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandlerError {
-    #[error("Not found")]
-    NotFound,
-    #[error("Validation: {0}")]
-    Validation(String),
+    #[error("{0}")]
+    Domain(#[from] DomainError),
     #[error("Internal error")]
     Internal,
 }
 
 impl IntoResponse for HandlerError {
     fn into_response(self) -> axum::response::Response {
-        let (status, message) = match &self {
-            HandlerError::NotFound => (StatusCode::NOT_FOUND, self.to_string()),
-            HandlerError::Validation(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
-            HandlerError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),
+        let (status, code, message) = match &self {
+            HandlerError::Domain(DomainError::ItemNotFound(id)) => (
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                format!("Job order not found: {id}"),
+            ),
+            HandlerError::Domain(DomainError::InvalidTitle) => (
+                StatusCode::BAD_REQUEST,
+                "INVALID_TITLE",
+                "Title must not be empty".to_string(),
+            ),
+            HandlerError::Domain(DomainError::InvalidStatusTransition) => (
+                StatusCode::CONFLICT,
+                "INVALID_STATUS_TRANSITION",
+                "Status transition is not allowed".to_string(),
+            ),
+            HandlerError::Domain(DomainError::Validation(message)) => {
+                (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", message.clone())
+            }
+            HandlerError::Domain(DomainError::Duplicate(message)) => {
+                (StatusCode::CONFLICT, "DUPLICATE", message.clone())
+            }
+            HandlerError::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "An internal error occurred".to_string(),
+            ),
         };
-        let body = serde_json::json!({"error": message});
+
+        let body = serde_json::json!({ "error": message, "code": code });
         (status, Json(body)).into_response()
     }
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CreateOrderBody {
-    pub order_number: String,
-    pub title: String,
-    pub priority: i32,
+pub struct ListQuery {
+    pub status: Option<String>,
 }
 
-/// GET /api/job-orders
+/// `GET /api/modules/job-orders`
 pub async fn list_job_orders(
-    State(repo): State<AppState>,
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<JobOrderResponse>>, HandlerError> {
-    let orders = repo
-        .list()
-        .await
-        .map_err(|_| HandlerError::Internal)?
-        .iter()
-        .map(JobOrderResponse::from)
-        .collect();
+    let orders = state.service.list(query.status.as_deref()).await?;
     Ok(Json(orders))
 }
 
-/// POST /api/job-orders
+/// `POST /api/modules/job-orders`
 pub async fn create_job_order(
-    State(repo): State<AppState>,
-    Json(body): Json<CreateOrderBody>,
+    State(state): State<AppState>,
+    Json(body): Json<CreateJobOrderDto>,
 ) -> Result<(StatusCode, Json<JobOrderResponse>), HandlerError> {
-    let dto = CreateJobOrderDto {
-        order_number: body.order_number,
-        title: body.title,
-        priority: body.priority,
-    };
-
-    let command = CreateJobOrderCommand::new(dto);
-    let order = command
-        .execute()
-        .map_err(|e| HandlerError::Validation(e.to_string()))?;
-
-    repo.save(&order)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
-
-    Ok((StatusCode::CREATED, Json(JobOrderResponse::from(&order))))
+    let created = state.service.create(body).await?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
-/// GET /api/job-orders/{id}
+/// `GET /api/modules/job-orders/:id`
 pub async fn get_job_order(
-    State(repo): State<AppState>,
+    State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobOrderResponse>, HandlerError> {
-    let order = repo
-        .find_by_id(id)
-        .await
-        .map_err(|_| HandlerError::Internal)?
-        .ok_or(HandlerError::NotFound)?;
-
-    Ok(Json(JobOrderResponse::from(&order)))
+    let order = state.service.get(id).await?;
+    Ok(Json(order))
 }
 
-/// DELETE /api/job-orders/{id}
+/// `PUT /api/modules/job-orders/:id`
+pub async fn update_job_order(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateJobOrderDto>,
+) -> Result<Json<JobOrderResponse>, HandlerError> {
+    let updated = state.service.update(id, body).await?;
+    Ok(Json(updated))
+}
+
+/// `PUT /api/modules/job-orders/:id/status`
+pub async fn change_job_order_status(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<UpdateJobOrderStatusDto>,
+) -> Result<Json<JobOrderResponse>, HandlerError> {
+    let updated = state.service.change_status(id, &body.status).await?;
+    Ok(Json(updated))
+}
+
+/// `DELETE /api/modules/job-orders/:id`
 pub async fn delete_job_order(
-    State(repo): State<AppState>,
+    State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, HandlerError> {
-    repo.delete(id).await.map_err(|_| HandlerError::Internal)?;
-
+    state.service.delete(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Create router
-pub fn create_router(repo: PostgresJobOrderRepository) -> Router {
+/// สร้าง router (รองรับทั้ง `/api/modules/job-orders` และแบบมี `/` ปิดท้าย)
+pub fn create_router(service: Arc<JobOrderService>) -> Router {
+    let state = AppState { service };
+
     Router::new()
-        // Accept both `/api/modules/job-orders` and `/api/modules/job-orders/`
-        .route("", get(list_job_orders).post(create_job_order))
         .route("/", get(list_job_orders).post(create_job_order))
-        .route("/:id", get(get_job_order).delete(delete_job_order))
-        .with_state(repo)
+        .route("", get(list_job_orders).post(create_job_order))
+        .route(
+            "/:id",
+            get(get_job_order)
+                .put(update_job_order)
+                .delete(delete_job_order),
+        )
+        .route("/:id/status", put(change_job_order_status))
+        .with_state(state)
 }
