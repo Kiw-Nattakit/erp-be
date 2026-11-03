@@ -80,6 +80,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "skus"]
 pub enum Sku {
     Table,
     Id,

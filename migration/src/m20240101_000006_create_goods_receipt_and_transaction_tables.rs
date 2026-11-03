@@ -291,6 +291,7 @@ pub enum GrLineItem {
 }
 
 #[derive(Iden)]
+#[iden = "inventory_transactions"]
 pub enum InventoryTransaction {
     Table,
     Id,

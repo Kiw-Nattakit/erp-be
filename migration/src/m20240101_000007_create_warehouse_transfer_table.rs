@@ -219,6 +219,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "warehouse_transfers"]
 pub enum WarehouseTransfer {
     Table,
     Id,

@@ -133,6 +133,7 @@ impl MigrationTrait for Migration {
 
 /// Table definitions
 #[derive(Iden)]
+#[iden = "approval_chains"]
 pub enum ApprovalChain {
     Table,
     Id,

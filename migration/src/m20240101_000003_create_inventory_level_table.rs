@@ -82,6 +82,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "inventory_levels"]
 pub enum InventoryLevel {
     Table,
     Id,

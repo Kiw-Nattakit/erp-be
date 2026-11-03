@@ -67,6 +67,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "job_orders"]
 pub enum JobOrder {
     Table,
     Id,

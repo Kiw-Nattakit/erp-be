@@ -60,6 +60,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "data_centers"]
 pub enum DataCenter {
     Table,
     Id,

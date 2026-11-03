@@ -420,6 +420,7 @@ impl MigrationTrait for Migration {
 
 /// Table definitions
 #[derive(Iden)]
+#[iden = "leave_types"]
 pub enum LeaveType {
     Table,
     Id,
@@ -440,6 +441,7 @@ pub enum LeaveType {
 }
 
 #[derive(Iden)]
+#[iden = "leave_balances"]
 pub enum LeaveBalance {
     Table,
     Id,
@@ -456,6 +458,7 @@ pub enum LeaveBalance {
 }
 
 #[derive(Iden)]
+#[iden = "leave_requests"]
 pub enum LeaveRequest {
     Table,
     Id,
@@ -479,6 +482,7 @@ pub enum LeaveRequest {
 }
 
 #[derive(Iden)]
+#[iden = "leave_approvals"]
 pub enum LeaveApproval {
     Table,
     Id,

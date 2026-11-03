@@ -14,6 +14,9 @@ pub mod m20240101_000007_create_warehouse_transfer_table;
 pub mod m20240101_000010_create_leave_tables;
 pub mod m20240101_000011_create_notification_table;
 pub mod m20240101_000012_create_approval_chain_table;
+pub mod m20240102_000001_stock_constraints;
+pub mod m20240102_000002_hrm_constraints;
+pub mod m20240103_000001_create_users_table;
 
 pub struct Migrator;
 
@@ -38,6 +41,12 @@ impl MigratorTrait for Migrator {
             Box::new(m20240101_000010_create_leave_tables::Migration),
             Box::new(m20240101_000011_create_notification_table::Migration),
             Box::new(m20240101_000012_create_approval_chain_table::Migration),
+            // Integrity constraints on the stock tables
+            Box::new(m20240102_000001_stock_constraints::Migration),
+            // Integrity constraints on the HRM leave tables
+            Box::new(m20240102_000002_hrm_constraints::Migration),
+            // Application users (replaces hard-coded demo credentials)
+            Box::new(m20240103_000001_create_users_table::Migration),
         ]
     }
 }

@@ -66,6 +66,7 @@ impl MigrationTrait for Migration {
 }
 
 #[derive(Iden)]
+#[iden = "suppliers"]
 pub enum Supplier {
     Table,
     Id,

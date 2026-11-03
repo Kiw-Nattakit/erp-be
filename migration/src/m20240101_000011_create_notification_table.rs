@@ -126,6 +126,7 @@ impl MigrationTrait for Migration {
 
 /// Table definitions
 #[derive(Iden)]
+#[iden = "notifications"]
 pub enum Notification {
     Table,
     Id,
