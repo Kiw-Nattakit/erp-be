@@ -213,6 +213,30 @@ npm run build                           # ✓ built in 22.20s
 
 ---
 
+## 2.9 รอบที่ 8 — Clean UI pass (AntD เป็นหลัก)
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| UI1 | **ธีมเดียวจบ (token-driven)** | `src/styles/theme.ts` | `appTheme` light + เพิ่ม `darkAppTheme` (สลับได้บรรทัดเดียว), ตั้ง radius/spacing/control height/ตาราง/การ์ด/เมนู/แท็บ ให้ตรงกันทั้งระบบ, ปิด shadow ปุ่ม |
+| UI2 | **Layout ล้วน AntD** | `src/layout/AppLayout.tsx` | `Layout`+`Menu`+`Dropdown`+`Avatar`, เมนูกรองตาม module ใน token, ลบ `AppLayout.css` (229 บรรทัด) |
+| UI3 | **PageHeader กลาง** | `src/components/shared/PageHeader.tsx` (ใหม่) | แทน `.page-header` + `.gradient-text` ที่กระจายอยู่ 7 หน้า รองรับ `level`/`noDivider` |
+| UI4 | **ลบ CSS ที่ซ้ำกับ AntD** | ลบ `AppLayout.css`, `Dashboard.css`, `Metric.css`, `InventoryList.css`, `InventoryForm.css` | รวม −658 บรรทัด, ไม่มี `!important` override ธีมอีก |
+| UI5 | **ไอคอนชุดเดียว** | ทั้งโปรเจกต์ | `lucide-react` → `@ant-design/icons` (30 ไอคอน) รวมหน้า Login |
+| UI6 | **หน้า Inventory ไม่ซ้อน Card** | `components/Inventory/Inventory.tsx` | Tabs ตรง ๆ, แท็บย่อยใช้หัวข้อระดับ section, ยอดคงเหลือเป็นแท็บแรก |
+| UI7 | **มาตรฐาน Drawer** | 6 drawer | ความกว้าง 480 (ฟอร์มสั้น) / 640 (กลาง) / 800 (ตาราง) |
+| UI8 | โครงหน้า Dashboard ใหม่ | `Dashboard.tsx`, `Metric.tsx` | PageHeader + Statistic + Progress + Descriptions (ไม่มี gradient/glow) |
+
+**ผลตรวจรอบที่ 8**
+```bash
+npx tsc -b        # 0 error
+npx oxlint src    # 0 warning
+npm run build     # ✓ built in 16.6s · CSS 12.7 kB → 4.6 kB
+```
+
+> CSS ที่เหลือทั้งโปรเจกต์ 375 บรรทัด (global 48 + Login module 327)
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash
@@ -246,7 +270,7 @@ npm run build                                                                # �
 | **Backend: goods receipt** | ✅ บันทึก GR → เพิ่มสต็อกใน `inventory_levels` → อัปเดต `received_quantity` + สถานะ PO (รอบ 2) |
 | **Backend: HRM (leave)** | ✅ **20 REST route ต่อ DB จริง** (รอบ 3) — repository เขียนครบ 6 ตัว, มี migration constraints, ยังขาด auth middleware (§6 ข้อ 8) |
 | **Backend: auth** | ⏳ มี `/api/auth/login` + `/api/auth/me` แต่ **ยังไม่มี middleware** → ทุก endpoint เปิดสาธารณะ, secret fallback `dev_secret_key`, user hardcode |
-| **Frontend: Login / Dashboard / Layout** | ✅ ใช้งานได้จริง |
+| **Frontend: Login / Dashboard / Layout** | ✅ ใช้งานได้จริง + **Clean UI pass** (AntD token ล้วน, ไม่มี CSS เฉพาะหน้า) |
 | **Frontend: Inventory (balance/log/adjust/transfer, SKU, Warehouse)** | ✅ ต่อ API จริง (ต้องมี DB + seed data) |
 | **Frontend: Inbound / PR / PO / GR** | ✅ ต่อ API จริงแล้ว (รอบ 2) — ไม่มี mock เหลือในเส้นทางนี้ |
 | **Frontend: Outbound (Stock Issue)** | ✅ **ต่อ API จริงแล้ว** (รอบ 7): `POST /api/v1/inventory/issue` + ตารางอ่านจาก ledger |
