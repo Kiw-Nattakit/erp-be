@@ -29,16 +29,8 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .unique_key(),
                     )
-                    .col(
-                        ColumnDef::new(GoodsReceipt::PoId)
-                            .uuid()
-                            .null(),
-                    )
-                    .col(
-                        ColumnDef::new(GoodsReceipt::WarehouseId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(GoodsReceipt::PoId).uuid().null())
+                    .col(ColumnDef::new(GoodsReceipt::WarehouseId).uuid().not_null())
                     .col(
                         ColumnDef::new(GoodsReceipt::ReceivedBy)
                             .string_len(100)
@@ -72,7 +64,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // GR Line Items table
         manager
             .create_table(
@@ -85,16 +77,8 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(
-                        ColumnDef::new(GrLineItem::GrId)
-                            .uuid()
-                            .not_null(),
-                    )
-                    .col(
-                        ColumnDef::new(GrLineItem::SkuId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(GrLineItem::GrId).uuid().not_null())
+                    .col(ColumnDef::new(GrLineItem::SkuId).uuid().not_null())
                     .col(
                         ColumnDef::new(GrLineItem::ReceivedQuantity)
                             .decimal()
@@ -116,7 +100,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Foreign key for GR Line Items
         manager
             .create_foreign_key(
@@ -128,7 +112,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Inventory Transactions table
         manager
             .create_table(
@@ -207,7 +191,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Add indexes
         manager
             .create_index(
@@ -218,7 +202,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -228,7 +212,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -238,7 +222,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()

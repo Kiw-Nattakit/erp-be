@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::{entity::{JobOrder, Priority, JobOrderStatus}, DomainError};
+use crate::domain::entity::{JobOrder, Priority};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateJobOrderDto {

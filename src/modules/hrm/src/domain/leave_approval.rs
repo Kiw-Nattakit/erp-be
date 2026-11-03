@@ -23,11 +23,7 @@ pub struct LeaveApproval {
 
 impl LeaveApproval {
     /// Create a new leave approval record
-    pub fn new(
-        leave_request_id: Uuid,
-        level: i32,
-        approver_id: Uuid,
-    ) -> Self {
+    pub fn new(leave_request_id: Uuid, level: i32, approver_id: Uuid) -> Self {
         let now = Utc::now();
         Self {
             id: Uuid::new_v4(),
@@ -285,11 +281,7 @@ mod tests {
 
     #[test]
     fn test_create_approval() {
-        let approval = LeaveApproval::new(
-            Uuid::new_v4(),
-            1,
-            Uuid::new_v4(),
-        );
+        let approval = LeaveApproval::new(Uuid::new_v4(), 1, Uuid::new_v4());
 
         assert_eq!(approval.level, 1);
         assert_eq!(approval.status, ApprovalStatus::Pending);
@@ -297,11 +289,7 @@ mod tests {
 
     #[test]
     fn test_approve_approval() {
-        let mut approval = LeaveApproval::new(
-            Uuid::new_v4(),
-            1,
-            Uuid::new_v4(),
-        );
+        let mut approval = LeaveApproval::new(Uuid::new_v4(), 1, Uuid::new_v4());
 
         approval.approve(Some("Approved".to_string())).unwrap();
         assert_eq!(approval.status, ApprovalStatus::Approved);
@@ -310,23 +298,17 @@ mod tests {
 
     #[test]
     fn test_reject_approval() {
-        let mut approval = LeaveApproval::new(
-            Uuid::new_v4(),
-            1,
-            Uuid::new_v4(),
-        );
+        let mut approval = LeaveApproval::new(Uuid::new_v4(), 1, Uuid::new_v4());
 
-        approval.reject(Some("Not enough information".to_string())).unwrap();
+        approval
+            .reject(Some("Not enough information".to_string()))
+            .unwrap();
         assert_eq!(approval.status, ApprovalStatus::Rejected);
     }
 
     #[test]
     fn test_cannot_reapprove() {
-        let mut approval = LeaveApproval::new(
-            Uuid::new_v4(),
-            1,
-            Uuid::new_v4(),
-        );
+        let mut approval = LeaveApproval::new(Uuid::new_v4(), 1, Uuid::new_v4());
 
         approval.approve(None).unwrap();
         let result = approval.approve(None);

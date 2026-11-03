@@ -5,11 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::super::domain::{
-    GoodsReceipt, GRLineItem, GRStatus,
-    POLineItem, POStatus,
-    PRLineItem, PRStatus,
-    PurchaseOrder, PurchaseRequisition,
-    Quantity,
+    GRLineItem, GoodsReceipt, POLineItem, PRLineItem, PurchaseOrder, PurchaseRequisition,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,7 +55,11 @@ impl From<PurchaseRequisition> for PurchaseRequisitionResponse {
             requester_name: pr.requester_name,
             department: pr.department,
             status: pr.status.as_str().to_string(),
-            line_items: pr.line_items.into_iter().map(PRLineItemResponse::from).collect(),
+            line_items: pr
+                .line_items
+                .into_iter()
+                .map(PRLineItemResponse::from)
+                .collect(),
             requested_at: pr.requested_at,
             approved_at: pr.approved_at,
             approved_by: pr.approved_by,
@@ -112,7 +112,11 @@ pub struct PurchaseOrderResponse {
 impl From<PurchaseOrder> for PurchaseOrderResponse {
     fn from(po: PurchaseOrder) -> Self {
         let total = po.total_amount();
-        let line_items: Vec<POLineItemResponse> = po.line_items.into_iter().map(POLineItemResponse::from).collect();
+        let line_items: Vec<POLineItemResponse> = po
+            .line_items
+            .into_iter()
+            .map(POLineItemResponse::from)
+            .collect();
         Self {
             id: po.id,
             po_number: po.po_number,
@@ -176,7 +180,11 @@ impl From<GoodsReceipt> for GoodsReceiptResponse {
             received_by: gr.received_by,
             received_at: gr.received_at,
             status: gr.status.as_str().to_string(),
-            line_items: gr.line_items.into_iter().map(GRLineItemResponse::from).collect(),
+            line_items: gr
+                .line_items
+                .into_iter()
+                .map(GRLineItemResponse::from)
+                .collect(),
             notes: gr.notes,
         }
     }

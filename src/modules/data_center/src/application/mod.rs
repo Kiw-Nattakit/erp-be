@@ -1,7 +1,7 @@
 //! Application Layer
 
-pub mod dto;
 pub mod command;
+pub mod dto;
 
-pub use dto::*;
 pub use command::*;
+pub use dto::*;

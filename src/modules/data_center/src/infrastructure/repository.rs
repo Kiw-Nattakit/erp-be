@@ -3,8 +3,8 @@
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
 use uuid::Uuid;
 
-use crate::domain::{DataCenter, error::RepositoryError};
 use super::db::Entity;
+use crate::domain::{error::RepositoryError, DataCenter};
 
 #[derive(Clone)]
 pub struct PostgresDataCenterRepository {
@@ -27,7 +27,10 @@ impl PostgresDataCenterRepository {
 
     pub async fn save(&self, dc: &DataCenter) -> Result<(), RepositoryError> {
         let active_model = domain_to_active(dc);
-        active_model.insert(&self.db).await.map_err(RepositoryError::Database)?;
+        active_model
+            .insert(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
         Ok(())
     }
 
@@ -64,7 +67,7 @@ fn model_to_domain(model: super::db::Model) -> DataCenter {
 
 fn domain_to_active(dc: &DataCenter) -> super::db::ActiveModel {
     use sea_orm::ActiveValue::Set;
-    
+
     super::db::ActiveModel {
         id: Set(dc.id),
         name: Set(dc.name.clone()),

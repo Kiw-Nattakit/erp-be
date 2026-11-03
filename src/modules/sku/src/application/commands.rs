@@ -1,6 +1,6 @@
 //! SKU Commands (Input DTOs for write operations)
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 /// Command to create a new SKU

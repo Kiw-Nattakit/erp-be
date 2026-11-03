@@ -23,11 +23,7 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(
-                        ColumnDef::new(InventoryLevel::SkuId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(InventoryLevel::SkuId).uuid().not_null())
                     .col(
                         ColumnDef::new(InventoryLevel::WarehouseId)
                             .uuid()

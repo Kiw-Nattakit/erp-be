@@ -1,5 +1,5 @@
 //! Warehouse Domain Module
-//! 
+//!
 //! Pure domain logic - no infrastructure dependencies
 
 pub mod entity;

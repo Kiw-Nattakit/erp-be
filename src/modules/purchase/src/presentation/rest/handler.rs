@@ -12,11 +12,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::{
-    CreateGRCommand, CreatePOCommand, CreatePRCommand,
-    ApprovePRCommand, UpdatePOStatusCommand,
-    GoodsReceiptResponse, ListGRsQuery, ListPOsQuery,
-    ListPRsQuery, PurchaseService,
-    PurchaseOrderResponse, PurchaseRequisitionResponse,
+    ApprovePRCommand, CreateGRCommand, CreatePOCommand, CreatePRCommand, ListGRsQuery,
+    ListPOsQuery, ListPRsQuery, PurchaseService, UpdatePOStatusCommand,
 };
 use crate::domain::DomainError;
 
@@ -33,7 +30,7 @@ struct ErrorResponse {
 
 pub fn create_router(service: Arc<PurchaseService>) -> Router {
     let state = AppState { service };
-    
+
     Router::new()
         // PR routes
         .route("/requisitions", post(create_pr))
@@ -106,9 +103,12 @@ async fn create_po(
 
 async fn list_pos(
     State(state): State<AppState>,
-    Query(_query): Query<ListPOsQuery>,
+    Query(query): Query<ListPOsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let pos = state.service.list_pos().await?;
+    let pos = state
+        .service
+        .list_pos(query.status, query.supplier_id)
+        .await?;
     Ok(Json(pos))
 }
 
@@ -140,9 +140,9 @@ async fn create_gr(
 
 async fn list_grs(
     State(state): State<AppState>,
-    Query(_query): Query<ListGRsQuery>,
+    Query(query): Query<ListGRsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let grs = state.service.list_grs().await?;
+    let grs = state.service.list_grs(query.warehouse_id).await?;
     Ok(Json(grs))
 }
 
@@ -159,25 +159,49 @@ struct AppError(DomainError);
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
         let (status, code, message) = match self.0 {
-            DomainError::PRNotFound(id) => (StatusCode::NOT_FOUND, "PR_NOT_FOUND", format!("PR not found: {}", id)),
-            DomainError::PONotFound(id) => (StatusCode::NOT_FOUND, "PO_NOT_FOUND", format!("PO not found: {}", id)),
-            DomainError::GRNotFound(id) => (StatusCode::NOT_FOUND, "GR_NOT_FOUND", format!("GR not found: {}", id)),
+            DomainError::PRNotFound(id) => (
+                StatusCode::NOT_FOUND,
+                "PR_NOT_FOUND",
+                format!("PR not found: {}", id),
+            ),
+            DomainError::PONotFound(id) => (
+                StatusCode::NOT_FOUND,
+                "PO_NOT_FOUND",
+                format!("PO not found: {}", id),
+            ),
+            DomainError::GRNotFound(id) => (
+                StatusCode::NOT_FOUND,
+                "GR_NOT_FOUND",
+                format!("GR not found: {}", id),
+            ),
             DomainError::InvalidStatus(msg) => (StatusCode::BAD_REQUEST, "INVALID_STATUS", msg),
             DomainError::Validation(msg) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "An unexpected error occurred".to_string()),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "An unexpected error occurred".to_string(),
+            ),
         };
-        
-        let body = Json(ErrorResponse { error: message, code: code.to_string() });
+
+        let body = Json(ErrorResponse {
+            error: message,
+            code: code.to_string(),
+        });
         (status, body).into_response()
     }
 }
 
 impl From<DomainError> for AppError {
-    fn from(err: DomainError) -> Self { AppError(err) }
+    fn from(err: DomainError) -> Self {
+        AppError(err)
+    }
 }
 
 impl From<crate::domain::RepositoryError> for AppError {
     fn from(err: crate::domain::RepositoryError) -> Self {
-        AppError(DomainError::Validation(format!("Database error: {:?}", err)))
+        AppError(DomainError::Validation(format!(
+            "Database error: {:?}",
+            err
+        )))
     }
 }

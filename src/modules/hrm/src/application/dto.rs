@@ -1,15 +1,12 @@
 //! HRM Application DTOs
 
-use chrono::{NaiveDate, DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::entity::{Employee, EmployeeStatus};
-use crate::domain::{
-    LeaveType, LeaveBalance, LeaveRequest, LeaveApproval, ApprovalChain, Notification,
-    value_objects::{LeaveStatus, ApprovalStatus, NotificationType},
-};
+use crate::domain::entity::Employee;
+use crate::domain::{ApprovalChain, LeaveBalance, LeaveRequest, LeaveType, Notification};
 
 // ============================================================================
 // Employee DTOs
@@ -230,7 +227,11 @@ pub struct LeaveRequestResponse {
 }
 
 impl LeaveRequestResponse {
-    pub fn from_request(request: &LeaveRequest, employee_name: &str, leave_type_name: &str) -> Self {
+    pub fn from_request(
+        request: &LeaveRequest,
+        employee_name: &str,
+        leave_type_name: &str,
+    ) -> Self {
         Self {
             id: request.id,
             employee_id: request.employee_id,

@@ -1,19 +1,17 @@
 //! Transfer Module
-//! 
+//!
 //! DDD module for warehouse transfers
 
-pub mod domain;
 pub mod application;
+pub mod domain;
 pub mod infrastructure;
 pub mod presentation;
 
 // Re-exports
-pub use domain::{DomainError as TransferDomainError, WarehouseTransfer, TransferRepository};
 pub use application::{
-    TransferService,
-    CreateTransferCommand, ApproveTransferCommand, CompleteTransferCommand, CancelTransferCommand,
-    ListTransfersQuery,
-    TransferResponse, PaginatedTransferResponse,
+    ApproveTransferCommand, CancelTransferCommand, CompleteTransferCommand, CreateTransferCommand,
+    ListTransfersQuery, PaginatedTransferResponse, TransferResponse, TransferService,
 };
+pub use domain::{DomainError as TransferDomainError, TransferRepository, WarehouseTransfer};
 pub use infrastructure::PostgresTransferRepository;
 pub use presentation::create_router;

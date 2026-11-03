@@ -48,20 +48,6 @@ pub struct LoggingConfig {
     pub level: String,
 }
 
-impl Config {
-    /// Load configuration from environment variables.
-    pub fn from_env() -> Result<Self, config::ConfigError> {
-        config::Config::builder()
-            .add_source(
-                config::Environment::default()
-                    .prefix("APP")
-                    .try_parsing(true),
-            )
-            .build()?
-            .try_deserialize()
-    }
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {

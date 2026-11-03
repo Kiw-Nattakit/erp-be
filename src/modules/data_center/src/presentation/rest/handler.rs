@@ -4,15 +4,14 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
-    routing::{get, post},
-    Router,
+    routing::get,
+    Json, Router,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::application::dto::{CreateDataCenterDto, DataCenterResponse};
 use crate::application::command::CreateDataCenterCommand;
+use crate::application::dto::{CreateDataCenterDto, DataCenterResponse};
 use crate::infrastructure::PostgresDataCenterRepository;
 
 pub type AppState = PostgresDataCenterRepository;
@@ -49,7 +48,8 @@ pub struct CreateDataCenterBody {
 pub async fn list_data_centers(
     State(repo): State<AppState>,
 ) -> Result<Json<Vec<DataCenterResponse>>, HandlerError> {
-    let dcs = repo.list()
+    let dcs = repo
+        .list()
         .await
         .map_err(|_| HandlerError::Internal)?
         .iter()
@@ -69,12 +69,11 @@ pub async fn create_data_center(
     };
 
     let command = CreateDataCenterCommand::new(dto);
-    let dc = command.execute()
+    let dc = command
+        .execute()
         .map_err(|e| HandlerError::Validation(e.to_string()))?;
 
-    repo.save(&dc)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
+    repo.save(&dc).await.map_err(|_| HandlerError::Internal)?;
 
     Ok((StatusCode::CREATED, Json(DataCenterResponse::from(&dc))))
 }
@@ -83,7 +82,8 @@ pub async fn get_data_center(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<DataCenterResponse>, HandlerError> {
-    let dc = repo.find_by_id(id)
+    let dc = repo
+        .find_by_id(id)
         .await
         .map_err(|_| HandlerError::Internal)?
         .ok_or(HandlerError::NotFound)?;
@@ -95,9 +95,7 @@ pub async fn delete_data_center(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, HandlerError> {
-    repo.delete(id)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
+    repo.delete(id).await.map_err(|_| HandlerError::Internal)?;
 
     Ok(StatusCode::NO_CONTENT)
 }

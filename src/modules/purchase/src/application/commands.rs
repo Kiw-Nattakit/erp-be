@@ -1,7 +1,7 @@
 //! Purchase Commands
 
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 /// Create PR Command

@@ -1,12 +1,12 @@
 //! Data Center Module
 
-pub mod domain;
 pub mod application;
+pub mod domain;
 pub mod infrastructure;
 pub mod presentation;
 
 // Re-exports
+pub use application::{CreateDataCenterCommand, CreateDataCenterDto, DataCenterResponse};
 pub use domain::{DataCenter, DomainError};
-pub use application::{CreateDataCenterDto, DataCenterResponse, CreateDataCenterCommand};
 pub use infrastructure::PostgresDataCenterRepository;
 pub use presentation::create_router;

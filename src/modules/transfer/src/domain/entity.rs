@@ -67,13 +67,13 @@ impl WarehouseTransfer {
                 "Source and destination warehouse must be different".to_string(),
             ));
         }
-        
+
         if line_items.is_empty() {
             return Err(crate::domain::DomainError::Validation(
                 "Transfer must have at least one line item".to_string(),
             ));
         }
-        
+
         let now = Utc::now();
         Ok(Self {
             id: Uuid::new_v4(),
@@ -92,36 +92,38 @@ impl WarehouseTransfer {
             updated_at: now,
         })
     }
-    
+
     /// Approve the transfer
     pub fn approve(&mut self, approved_by: String) -> Result<(), crate::domain::DomainError> {
         if self.status != TransferStatus::Pending {
-            return Err(crate::domain::DomainError::InvalidStatus(
-                format!("Cannot approve transfer in status: {:?}", self.status),
-            ));
+            return Err(crate::domain::DomainError::InvalidStatus(format!(
+                "Cannot approve transfer in status: {:?}",
+                self.status
+            )));
         }
-        
+
         self.status = TransferStatus::InTransit;
         self.approved_by = Some(approved_by);
         self.approved_at = Some(Utc::now());
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     /// Complete the transfer
     pub fn complete(&mut self) -> Result<(), crate::domain::DomainError> {
         if self.status != TransferStatus::InTransit {
-            return Err(crate::domain::DomainError::InvalidStatus(
-                format!("Cannot complete transfer in status: {:?}", self.status),
-            ));
+            return Err(crate::domain::DomainError::InvalidStatus(format!(
+                "Cannot complete transfer in status: {:?}",
+                self.status
+            )));
         }
-        
+
         self.status = TransferStatus::Completed;
         self.completed_at = Some(Utc::now());
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     /// Cancel the transfer
     pub fn cancel(&mut self, reason: String) -> Result<(), crate::domain::DomainError> {
         if self.status == TransferStatus::Completed {
@@ -129,7 +131,7 @@ impl WarehouseTransfer {
                 "Cannot cancel completed transfer".to_string(),
             ));
         }
-        
+
         self.status = TransferStatus::Cancelled;
         self.notes = Some(format!("Cancelled: {}", reason));
         self.updated_at = Utc::now();
@@ -149,7 +151,7 @@ mod tests {
             requested_quantity: 10.0,
             transferred_quantity: 0.0,
         }];
-        
+
         let transfer = WarehouseTransfer::new(
             "TRF-001".to_string(),
             Uuid::new_v4(),
@@ -157,11 +159,12 @@ mod tests {
             items,
             "user1".to_string(),
             None,
-        ).unwrap();
-        
+        )
+        .unwrap();
+
         assert_eq!(transfer.status, TransferStatus::Pending);
     }
-    
+
     #[test]
     fn test_cannot_transfer_to_same_warehouse() {
         let warehouse_id = Uuid::new_v4();
@@ -173,7 +176,7 @@ mod tests {
             "user1".to_string(),
             None,
         );
-        
+
         assert!(result.is_err());
     }
 }

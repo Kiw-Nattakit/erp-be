@@ -281,7 +281,10 @@ impl LeaveBalanceRepository for PostgresLeaveBalanceRepository {
         Ok(rows.into_iter().map(leave_balance_to_domain).collect())
     }
 
-    async fn find_by_employee(&self, employee_id: Uuid) -> Result<Vec<LeaveBalance>, RepositoryError> {
+    async fn find_by_employee(
+        &self,
+        employee_id: Uuid,
+    ) -> Result<Vec<LeaveBalance>, RepositoryError> {
         let rows = leave_balances::Entity::find()
             .filter(leave_balances::Column::EmployeeId.eq(employee_id))
             .order_by_desc(leave_balances::Column::Year)
@@ -418,7 +421,10 @@ impl LeaveRequestRepository for PostgresLeaveRequestRepository {
             .map(leave_request_to_domain))
     }
 
-    async fn find_by_employee(&self, employee_id: Uuid) -> Result<Vec<LeaveRequest>, RepositoryError> {
+    async fn find_by_employee(
+        &self,
+        employee_id: Uuid,
+    ) -> Result<Vec<LeaveRequest>, RepositoryError> {
         let rows = leave_requests::Entity::find()
             .filter(leave_requests::Column::EmployeeId.eq(employee_id))
             .order_by_desc(leave_requests::Column::StartDate)
@@ -479,10 +485,10 @@ impl LeaveRequestRepository for PostgresLeaveRequestRepository {
             .filter(leave_requests::Column::EmployeeId.eq(employee_id))
             .filter(leave_requests::Column::StartDate.lte(end_date))
             .filter(leave_requests::Column::EndDate.gte(start_date))
-            .filter(
-                leave_requests::Column::Status
-                    .is_in([LeaveStatus::Pending.as_str(), LeaveStatus::Approved.as_str()]),
-            );
+            .filter(leave_requests::Column::Status.is_in([
+                LeaveStatus::Pending.as_str(),
+                LeaveStatus::Approved.as_str(),
+            ]));
 
         if let Some(exclude) = exclude_id {
             query = query.filter(leave_requests::Column::Id.ne(exclude));
@@ -588,7 +594,10 @@ impl LeaveApprovalRepository for PostgresLeaveApprovalRepository {
             .map(leave_approval_to_domain))
     }
 
-    async fn find_by_request(&self, request_id: Uuid) -> Result<Vec<LeaveApproval>, RepositoryError> {
+    async fn find_by_request(
+        &self,
+        request_id: Uuid,
+    ) -> Result<Vec<LeaveApproval>, RepositoryError> {
         let rows = leave_approvals::Entity::find()
             .filter(leave_approvals::Column::LeaveRequestId.eq(request_id))
             .order_by_asc(leave_approvals::Column::Level)
@@ -633,10 +642,10 @@ impl LeaveApprovalRepository for PostgresLeaveApprovalRepository {
     ) -> Result<Vec<LeaveApproval>, RepositoryError> {
         let rows = leave_approvals::Entity::find()
             .filter(leave_approvals::Column::ApproverId.eq(approver_id))
-            .filter(
-                leave_approvals::Column::Status
-                    .is_in([ApprovalStatus::Approved.as_str(), ApprovalStatus::Rejected.as_str()]),
-            )
+            .filter(leave_approvals::Column::Status.is_in([
+                ApprovalStatus::Approved.as_str(),
+                ApprovalStatus::Rejected.as_str(),
+            ]))
             .order_by_desc(leave_approvals::Column::UpdatedAt)
             .all(&self.db)
             .await
@@ -785,7 +794,10 @@ impl ApprovalChainRepository for PostgresApprovalChainRepository {
             .map(approval_chain_to_domain))
     }
 
-    async fn find_by_employee(&self, employee_id: Uuid) -> Result<Vec<ApprovalChain>, RepositoryError> {
+    async fn find_by_employee(
+        &self,
+        employee_id: Uuid,
+    ) -> Result<Vec<ApprovalChain>, RepositoryError> {
         let rows = approval_chains::Entity::find()
             .filter(approval_chains::Column::EmployeeId.eq(employee_id))
             .order_by_asc(approval_chains::Column::Level)
@@ -874,8 +886,7 @@ fn notification_to_domain(model: notifications::Model) -> Notification {
         model.id,
         model.recipient_id,
         model.sender_id,
-        NotificationType::from_str(&model.notification_type)
-            .unwrap_or_default(),
+        NotificationType::from_str(&model.notification_type).unwrap_or_default(),
         model.title,
         model.message,
         model.reference_type,
@@ -930,7 +941,10 @@ impl NotificationRepository for PostgresNotificationRepository {
             .map(notification_to_domain))
     }
 
-    async fn find_by_recipient(&self, recipient_id: Uuid) -> Result<Vec<Notification>, RepositoryError> {
+    async fn find_by_recipient(
+        &self,
+        recipient_id: Uuid,
+    ) -> Result<Vec<Notification>, RepositoryError> {
         let rows = notifications::Entity::find()
             .filter(notifications::Column::RecipientId.eq(recipient_id))
             .order_by_desc(notifications::Column::CreatedAt)
@@ -982,6 +996,18 @@ impl NotificationRepository for PostgresNotificationRepository {
     async fn save(&self, notification: &Notification) -> Result<(), RepositoryError> {
         notifications::Entity::insert(notification_active(notification))
             .exec(&self.db)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn save_in_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        notification: &Notification,
+    ) -> Result<(), RepositoryError> {
+        notifications::Entity::insert(notification_active(notification))
+            .exec(tx)
             .await
             .map_err(db_err)?;
         Ok(())

@@ -1,7 +1,7 @@
 //! Command Handlers
 
-use crate::domain::{entity::Priority, DomainError, JobOrder};
 use super::dto::CreateJobOrderDto;
+use crate::domain::{entity::Priority, DomainError, JobOrder};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
@@ -16,7 +16,9 @@ impl From<DomainError> for CommandError {
         match err {
             DomainError::ItemNotFound(id) => CommandError::NotFound(id),
             DomainError::InvalidTitle => CommandError::Validation("Invalid title".to_string()),
-            DomainError::InvalidStatusTransition => CommandError::Validation("Invalid status transition".to_string()),
+            DomainError::InvalidStatusTransition => {
+                CommandError::Validation("Invalid status transition".to_string())
+            }
         }
     }
 }

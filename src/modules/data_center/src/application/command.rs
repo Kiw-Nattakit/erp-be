@@ -1,7 +1,7 @@
 //! Command Handlers
 
-use crate::domain::{DataCenter, DomainError};
 use super::dto::CreateDataCenterDto;
+use crate::domain::{DataCenter, DomainError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {

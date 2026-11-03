@@ -37,16 +37,6 @@ pub mod entity {
 
 pub use entity::{ActiveModel, Column, Entity, Model};
 
-/// Data needed to issue a token for a successfully authenticated user.
-#[derive(Debug, Clone)]
-pub struct AuthenticatedUser {
-    pub id: Uuid,
-    pub username: String,
-    pub role: String,
-    pub modules: Vec<String>,
-    pub employee_id: Option<Uuid>,
-}
-
 impl Model {
     pub fn modules_list(&self) -> Vec<String> {
         self.modules
@@ -75,19 +65,6 @@ pub async fn find_active_by_username(
         .await
 }
 
-/// Find a user by username regardless of the `is_active` flag.
-pub async fn find_by_username(
-    db: &DatabaseConnection,
-    username: &str,
-) -> Result<Option<Model>, DbError> {
-    let username = username.trim().to_lowercase();
-
-    Entity::find()
-        .filter(Column::Username.eq(username))
-        .one(db)
-        .await
-}
-
 /// Record a successful login.
 pub async fn touch_last_login(db: &DatabaseConnection, user: &Model) -> Result<(), DbError> {
     let mut active: ActiveModel = user.clone().into();
@@ -97,7 +74,9 @@ pub async fn touch_last_login(db: &DatabaseConnection, user: &Model) -> Result<(
     Ok(())
 }
 
-/// Create a user with an already-hashed password (used by seeding/tests).
+/// Create a user with an already-hashed password.
+/// ยังไม่มี endpoint สมัคร/จัดการผู้ใช้ — ใช้จาก seeder หรือ script ภายใน
+#[allow(dead_code)]
 pub async fn create_user(
     db: &DatabaseConnection,
     username: &str,

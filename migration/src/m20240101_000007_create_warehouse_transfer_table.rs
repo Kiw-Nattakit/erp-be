@@ -1,5 +1,5 @@
 //! Create Warehouse Transfer Table
-//! 
+//!
 //! Migration for warehouse transfer functionality
 
 use sea_orm_migration::prelude::*;
@@ -76,11 +76,7 @@ impl MigrationTrait for Migration {
                             .timestamp_with_time_zone()
                             .null(),
                     )
-                    .col(
-                        ColumnDef::new(WarehouseTransfer::Notes)
-                            .text()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(WarehouseTransfer::Notes).text().null())
                     .col(
                         ColumnDef::new(WarehouseTransfer::CreatedAt)
                             .timestamp_with_time_zone()
@@ -163,11 +159,7 @@ impl MigrationTrait for Migration {
                             .uuid()
                             .not_null(),
                     )
-                    .col(
-                        ColumnDef::new(TransferLineItem::SkuId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(TransferLineItem::SkuId).uuid().not_null())
                     .col(
                         ColumnDef::new(TransferLineItem::RequestedQuantity)
                             .decimal_len(18, 4)
@@ -209,7 +201,7 @@ impl MigrationTrait for Migration {
         manager
             .drop_table(Table::drop().table(TransferLineItem::Table).to_owned())
             .await?;
-        
+
         manager
             .drop_table(Table::drop().table(WarehouseTransfer::Table).to_owned())
             .await?;

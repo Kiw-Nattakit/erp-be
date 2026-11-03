@@ -2,20 +2,13 @@
 //!
 //! This module ONLY reads data and generates reports.
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    Json,
-    routing::get,
-    Router,
-};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use serde::Serialize;
 
-use inventory::infrastructure::PostgresInventoryRepository;
-use job_order::infrastructure::PostgresJobOrderRepository;
 use data_center::infrastructure::PostgresDataCenterRepository;
 use hrm::infrastructure::PostgresEmployeeRepository;
-use hrm::domain::repository::EmployeeRepository;
+use inventory::infrastructure::PostgresInventoryRepository;
+use job_order::infrastructure::PostgresJobOrderRepository;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -115,10 +108,26 @@ pub struct EmployeeInfo {
 pub async fn get_system_overview(
     State(state): State<AppState>,
 ) -> Result<Json<SystemOverviewReport>, StatusCode> {
-    let inventory = state.inventory_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let job_orders = state.job_order_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let data_centers = state.data_center_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let employees = state.hrm_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let inventory = state
+        .inventory_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let job_orders = state
+        .job_order_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let data_centers = state
+        .data_center_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let employees = state
+        .hrm_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let total_cap: i32 = data_centers.iter().map(|dc| dc.capacity).sum();
     let total_use: i32 = data_centers.iter().map(|dc| dc.current_usage).sum();
@@ -134,7 +143,11 @@ pub async fn get_system_overview(
         data_centers: DataCenterSummary {
             total_capacity: total_cap,
             total_usage: total_use,
-            usage_percent: if total_cap > 0 { (total_use as f64 / total_cap as f64) * 100.0 } else { 0.0 },
+            usage_percent: if total_cap > 0 {
+                (total_use as f64 / total_cap as f64) * 100.0
+            } else {
+                0.0
+            },
         },
     }))
 }
@@ -142,57 +155,84 @@ pub async fn get_system_overview(
 pub async fn get_inventory_report(
     State(state): State<AppState>,
 ) -> Result<Json<InventoryReport>, StatusCode> {
-    let items = state.inventory_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let items = state
+        .inventory_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(InventoryReport {
         total_items: items.len() as i32,
-        items: items.iter().map(|i| InventoryItemInfo {
-            id: i.id.to_string(),
-            sku: i.sku.value().to_string(),
-            name: i.name.clone(),
-            quantity: i.quantity.value(),
-        }).collect(),
+        items: items
+            .iter()
+            .map(|i| InventoryItemInfo {
+                id: i.id.to_string(),
+                sku: i.sku.value().to_string(),
+                name: i.name.clone(),
+                quantity: i.quantity.value(),
+            })
+            .collect(),
     }))
 }
 
 pub async fn get_job_order_report(
     State(state): State<AppState>,
 ) -> Result<Json<JobOrderReport>, StatusCode> {
-    let orders = state.job_order_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let orders = state
+        .job_order_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(JobOrderReport {
         total_orders: orders.len() as i32,
-        orders: orders.iter().map(|o| JobOrderInfo {
-            id: o.id.to_string(),
-            order_number: o.order_number.clone(),
-            title: o.title.clone(),
-            status: format!("{:?}", o.status),
-        }).collect(),
+        orders: orders
+            .iter()
+            .map(|o| JobOrderInfo {
+                id: o.id.to_string(),
+                order_number: o.order_number.clone(),
+                title: o.title.clone(),
+                status: format!("{:?}", o.status),
+            })
+            .collect(),
     }))
 }
 
 pub async fn get_data_center_report(
     State(state): State<AppState>,
 ) -> Result<Json<DataCenterReport>, StatusCode> {
-    let data_centers = state.data_center_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let data_centers = state
+        .data_center_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let total_cap: i32 = data_centers.iter().map(|dc| dc.capacity).sum();
     let total_use: i32 = data_centers.iter().map(|dc| dc.current_usage).sum();
     Ok(Json(DataCenterReport {
-        data_centers: data_centers.iter().map(|dc| DataCenterInfo {
-            id: dc.id.to_string(),
-            name: dc.name.clone(),
-            location: dc.location.clone(),
-            capacity: dc.capacity,
-            current_usage: dc.current_usage,
-            usage_percent: if dc.capacity > 0 { (dc.current_usage as f64 / dc.capacity as f64) * 100.0 } else { 0.0 },
-        }).collect(),
+        data_centers: data_centers
+            .iter()
+            .map(|dc| DataCenterInfo {
+                id: dc.id.to_string(),
+                name: dc.name.clone(),
+                location: dc.location.clone(),
+                capacity: dc.capacity,
+                current_usage: dc.current_usage,
+                usage_percent: if dc.capacity > 0 {
+                    (dc.current_usage as f64 / dc.capacity as f64) * 100.0
+                } else {
+                    0.0
+                },
+            })
+            .collect(),
         total_capacity: total_cap,
         total_usage: total_use,
     }))
 }
 
-pub async fn get_hrm_report(
-    State(state): State<AppState>,
-) -> Result<Json<HrmReport>, StatusCode> {
-    let employees = state.hrm_repo.list().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+pub async fn get_hrm_report(State(state): State<AppState>) -> Result<Json<HrmReport>, StatusCode> {
+    let employees = state
+        .hrm_repo
+        .list()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut by_dept = std::collections::HashMap::new();
     for emp in &employees {
         *by_dept.entry(emp.department.clone()).or_insert(0) += 1;
@@ -200,13 +240,16 @@ pub async fn get_hrm_report(
     Ok(Json(HrmReport {
         total_employees: employees.len() as i32,
         by_department: by_dept,
-        employees: employees.iter().map(|e| EmployeeInfo {
-            id: e.id.to_string(),
-            employee_number: e.employee_number.clone(),
-            full_name: e.full_name(),
-            department: e.department.clone(),
-            position: e.position.clone(),
-        }).collect(),
+        employees: employees
+            .iter()
+            .map(|e| EmployeeInfo {
+                id: e.id.to_string(),
+                employee_number: e.employee_number.clone(),
+                full_name: e.full_name(),
+                department: e.department.clone(),
+                position: e.position.clone(),
+            })
+            .collect(),
     }))
 }
 

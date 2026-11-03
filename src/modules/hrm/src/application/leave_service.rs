@@ -606,9 +606,7 @@ impl LeaveService {
                 .await
                 .map_err(Self::repo_err)?
             {
-                response.push(
-                    self.approval_details(&approval, &request).await,
-                );
+                response.push(self.approval_details(&approval, &request).await);
             }
         }
         Ok(response)
@@ -672,10 +670,7 @@ impl LeaveService {
             dto.reason,
         )?;
 
-        self.chain_repo
-            .save(&chain)
-            .await
-            .map_err(Self::repo_err)?;
+        self.chain_repo.save(&chain).await.map_err(Self::repo_err)?;
 
         let mut response = ApprovalChainResponse::from(&chain);
         response.approver_name = self.employee_name(chain.approver_id).await;

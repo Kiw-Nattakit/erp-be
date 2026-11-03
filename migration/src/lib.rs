@@ -1,12 +1,12 @@
 pub use sea_orm_migration::prelude::*;
 
 pub mod m20240101_000001_create_inventory_table;
-pub mod m20240101_000002_create_job_order_table;
-pub mod m20240101_000003_create_data_center_table;
-pub mod m20240101_000004_create_employee_table;
 pub mod m20240101_000001_create_warehouse_table;
+pub mod m20240101_000002_create_job_order_table;
 pub mod m20240101_000002_create_sku_table;
+pub mod m20240101_000003_create_data_center_table;
 pub mod m20240101_000003_create_inventory_level_table;
+pub mod m20240101_000004_create_employee_table;
 pub mod m20240101_000004_create_supplier_table;
 pub mod m20240101_000005_create_purchase_tables;
 pub mod m20240101_000006_create_goods_receipt_and_transaction_tables;
@@ -17,6 +17,8 @@ pub mod m20240101_000012_create_approval_chain_table;
 pub mod m20240102_000001_stock_constraints;
 pub mod m20240102_000002_hrm_constraints;
 pub mod m20240103_000001_create_users_table;
+pub mod m20240103_000002_create_document_sequences;
+pub mod m20240103_000003_inventory_level_foreign_keys;
 
 pub struct Migrator;
 
@@ -47,6 +49,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20240102_000002_hrm_constraints::Migration),
             // Application users (replaces hard-coded demo credentials)
             Box::new(m20240103_000001_create_users_table::Migration),
+            // Atomic document numbering (PR/PO/GR) + missing stock foreign keys
+            Box::new(m20240103_000002_create_document_sequences::Migration),
+            Box::new(m20240103_000003_inventory_level_foreign_keys::Migration),
         ]
     }
 }

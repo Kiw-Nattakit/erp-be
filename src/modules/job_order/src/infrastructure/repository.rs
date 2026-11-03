@@ -3,8 +3,11 @@
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
 use uuid::Uuid;
 
-use crate::domain::{entity::{JobOrder, JobOrderStatus, Priority}, error::RepositoryError};
 use super::db::Entity;
+use crate::domain::{
+    entity::{JobOrder, JobOrderStatus, Priority},
+    error::RepositoryError,
+};
 
 #[derive(Clone)]
 pub struct PostgresJobOrderRepository {
@@ -27,7 +30,10 @@ impl PostgresJobOrderRepository {
 
     pub async fn save(&self, order: &JobOrder) -> Result<(), RepositoryError> {
         let active_model = domain_to_active(order);
-        active_model.insert(&self.db).await.map_err(RepositoryError::Database)?;
+        active_model
+            .insert(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
         Ok(())
     }
 
@@ -76,7 +82,7 @@ fn model_to_domain(model: super::db::Model) -> JobOrder {
 
 fn domain_to_active(order: &JobOrder) -> super::db::ActiveModel {
     use sea_orm::ActiveValue::Set;
-    
+
     super::db::ActiveModel {
         id: Set(order.id),
         order_number: Set(order.order_number.clone()),

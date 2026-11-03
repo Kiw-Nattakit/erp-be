@@ -54,11 +54,7 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(true),
                     )
-                    .col(
-                        ColumnDef::new(Users::LastLoginAt)
-                            .timestamp()
-                            .null(),
-                    )
+                    .col(ColumnDef::new(Users::LastLoginAt).timestamp().null())
                     .col(
                         ColumnDef::new(Users::CreatedAt)
                             .timestamp()

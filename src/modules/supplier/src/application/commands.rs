@@ -1,6 +1,6 @@
 //! Supplier Commands
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Deserialize)]

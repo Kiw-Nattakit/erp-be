@@ -1,5 +1,5 @@
 //! Warehouse Infrastructure Module
-//! 
+//!
 //! Database implementation using SeaORM
 
 pub mod db;

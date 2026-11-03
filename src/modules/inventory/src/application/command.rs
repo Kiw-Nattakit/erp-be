@@ -1,9 +1,7 @@
 //! Command Handlers
 
-use uuid::Uuid;
-
-use crate::domain::{DomainError, InventoryItem, Quantity, Sku};
 use super::dto::{CreateItemDto, UpdateItemDto};
+use crate::domain::{DomainError, InventoryItem, Quantity, Sku};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
@@ -32,12 +30,11 @@ impl CreateItemCommand {
     }
 
     pub fn execute(&self) -> Result<InventoryItem, CommandError> {
-        let sku = Sku::new(&self.dto.sku)
-            .map_err(|e| CommandError::Validation(e.to_string()))?;
-        
+        let sku = Sku::new(&self.dto.sku).map_err(|e| CommandError::Validation(e.to_string()))?;
+
         let quantity = Quantity::new(self.dto.quantity)
             .map_err(|e| CommandError::Validation(e.to_string()))?;
-        
+
         InventoryItem::new(
             sku,
             self.dto.name.clone(),

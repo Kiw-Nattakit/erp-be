@@ -1,8 +1,8 @@
 //! HRM Application Commands
 
+use super::dto::CreateEmployeeDto;
 use crate::domain::entity::Employee;
 use crate::domain::error::DomainError;
-use super::dto::CreateEmployeeDto;
 
 pub struct CreateEmployeeCommand {
     dto: CreateEmployeeDto,

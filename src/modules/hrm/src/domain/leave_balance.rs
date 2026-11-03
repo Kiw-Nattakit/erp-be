@@ -110,7 +110,7 @@ impl LeaveBalance {
                 available: self.available_days(),
             });
         }
-        
+
         self.used_days += days;
         self.version += 1;
         self.updated_at = Utc::now();
@@ -127,7 +127,7 @@ impl LeaveBalance {
                 available: self.available_days(),
             });
         }
-        
+
         self.pending_days += days;
         self.version += 1;
         self.updated_at = Utc::now();
@@ -182,21 +182,26 @@ impl LeaveBalance {
     /// Add carried forward days (year-end rollover)
     pub fn add_carried_forward(&mut self, days: Decimal, max_days: Option<Decimal>) {
         let mut new_carried = self.carried_forward_days + days;
-        
+
         // Cap at max carry forward if specified
         if let Some(max) = max_days {
             if new_carried > max {
                 new_carried = max;
             }
         }
-        
+
         self.carried_forward_days = new_carried;
         self.version += 1;
         self.updated_at = Utc::now();
     }
 
     /// Reset for new year
-    pub fn reset_for_new_year(&mut self, new_entitled: Decimal, carry_forward: bool, max_carry_forward: Option<Decimal>) {
+    pub fn reset_for_new_year(
+        &mut self,
+        new_entitled: Decimal,
+        carry_forward: bool,
+        max_carry_forward: Option<Decimal>,
+    ) {
         if carry_forward {
             // Carry forward remaining available days
             let remaining = self.available_days();
@@ -209,7 +214,7 @@ impl LeaveBalance {
             self.pending_days = dec!(0);
             self.carried_forward_days = dec!(0);
         }
-        
+
         self.entitled_days = new_entitled;
         self.year += 1;
         self.version += 1;
@@ -234,13 +239,7 @@ mod tests {
 
     #[test]
     fn test_create_leave_balance() {
-        let balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         assert_eq!(balance.entitled_days, dec!(30));
         assert_eq!(balance.used_days, dec!(0));
@@ -250,13 +249,7 @@ mod tests {
 
     #[test]
     fn test_deduct_balance() {
-        let mut balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let mut balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         balance.deduct(dec!(5)).unwrap();
         assert_eq!(balance.used_days, dec!(5));
@@ -265,13 +258,7 @@ mod tests {
 
     #[test]
     fn test_insufficient_balance() {
-        let mut balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let mut balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         let result = balance.deduct(dec!(35));
         assert!(result.is_err());
@@ -279,13 +266,7 @@ mod tests {
 
     #[test]
     fn test_add_pending() {
-        let mut balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let mut balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         balance.add_pending(dec!(5)).unwrap();
         assert_eq!(balance.pending_days, dec!(5));
@@ -294,13 +275,7 @@ mod tests {
 
     #[test]
     fn test_release_pending() {
-        let mut balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let mut balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         balance.add_pending(dec!(5)).unwrap();
         balance.release_pending(dec!(5));
@@ -310,13 +285,7 @@ mod tests {
 
     #[test]
     fn test_version_increment() {
-        let mut balance = LeaveBalance::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            2024,
-            dec!(30),
-            None,
-        );
+        let mut balance = LeaveBalance::new(Uuid::new_v4(), Uuid::new_v4(), 2024, dec!(30), None);
 
         let initial_version = balance.version;
         balance.deduct(dec!(5)).unwrap();

@@ -2,13 +2,13 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::{DatabaseConnection, EntityTrait, QueryFilter, ColumnTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::domain::entity::{Employee, EmployeeStatus};
 use crate::domain::repository::EmployeeRepository;
 use crate::domain::RepositoryError;
-use crate::infrastructure::db::entity::{Entity as EmployeeEntity, ActiveModel, Column};
+use crate::infrastructure::db::entity::{ActiveModel, Column, Entity as EmployeeEntity};
 
 #[derive(Clone)]
 pub struct PostgresEmployeeRepository {
@@ -64,7 +64,10 @@ impl EmployeeRepository for PostgresEmployeeRepository {
         Ok(result.map(Self::model_to_entity))
     }
 
-    async fn find_by_employee_number(&self, employee_number: &str) -> Result<Option<Employee>, RepositoryError> {
+    async fn find_by_employee_number(
+        &self,
+        employee_number: &str,
+    ) -> Result<Option<Employee>, RepositoryError> {
         let result = EmployeeEntity::find()
             .filter(Column::EmployeeNumber.eq(employee_number))
             .one(&self.db)
@@ -93,7 +96,10 @@ impl EmployeeRepository for PostgresEmployeeRepository {
         Ok(results.into_iter().map(Self::model_to_entity).collect())
     }
 
-    async fn find_by_department(&self, department_id: Uuid) -> Result<Vec<Employee>, RepositoryError> {
+    async fn find_by_department(
+        &self,
+        _department_id: Uuid,
+    ) -> Result<Vec<Employee>, RepositoryError> {
         // For now, just return all employees
         // In a real implementation, you'd have a department field
         let results = EmployeeEntity::find()
@@ -104,7 +110,7 @@ impl EmployeeRepository for PostgresEmployeeRepository {
         Ok(results.into_iter().map(Self::model_to_entity).collect())
     }
 
-    async fn find_by_manager(&self, manager_id: Uuid) -> Result<Vec<Employee>, RepositoryError> {
+    async fn find_by_manager(&self, _manager_id: Uuid) -> Result<Vec<Employee>, RepositoryError> {
         // For now, return all employees
         let results = EmployeeEntity::find()
             .all(&self.db)

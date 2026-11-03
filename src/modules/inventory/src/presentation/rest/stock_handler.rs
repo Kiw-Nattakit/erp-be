@@ -66,13 +66,8 @@ async fn issue_stock(
     headers: HeaderMap,
     Json(request): Json<IssueRequest>,
 ) -> Result<(StatusCode, Json<AdjustResponse>), StockError> {
-    let inventory = stock_service::issue(
-        &db,
-        request,
-        idempotency_key(&headers),
-        actor(&headers),
-    )
-    .await?;
+    let inventory =
+        stock_service::issue(&db, request, idempotency_key(&headers), actor(&headers)).await?;
 
     Ok((
         StatusCode::CREATED,
@@ -104,7 +99,9 @@ pub struct AdjustResponse {
 
 fn page_params(page: Option<u64>, page_size: Option<u64>) -> (u64, u64) {
     let page = page.unwrap_or(1).max(1);
-    let page_size = page_size.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let page_size = page_size
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
     (page, page_size)
 }
 
@@ -131,7 +128,8 @@ async fn list_inventory(
     Query(query): Query<ListBalanceQuery>,
 ) -> Result<Json<BalanceListResponse>, StockError> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    let data = stock_service::list_balances(&db, query.warehouse_id, query.sku_id, page, page_size).await?;
+    let data = stock_service::list_balances(&db, query.warehouse_id, query.sku_id, page, page_size)
+        .await?;
     Ok(Json(BalanceListResponse { data }))
 }
 
@@ -141,7 +139,8 @@ async fn list_balance(
     Query(query): Query<ListBalanceQuery>,
 ) -> Result<Json<BalanceListResponse>, StockError> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    let data = stock_service::list_balances(&db, query.warehouse_id, query.sku_id, page, page_size).await?;
+    let data = stock_service::list_balances(&db, query.warehouse_id, query.sku_id, page, page_size)
+        .await?;
     Ok(Json(BalanceListResponse { data }))
 }
 
@@ -199,13 +198,8 @@ async fn transfer_stock(
     headers: HeaderMap,
     Json(request): Json<TransferRequest>,
 ) -> Result<(StatusCode, Json<BalanceListResponse>), StockError> {
-    let data = stock_service::transfer(
-        &db,
-        request,
-        idempotency_key(&headers),
-        actor(&headers),
-    )
-    .await?;
+    let data =
+        stock_service::transfer(&db, request, idempotency_key(&headers), actor(&headers)).await?;
 
     Ok((StatusCode::OK, Json(BalanceListResponse { data })))
 }

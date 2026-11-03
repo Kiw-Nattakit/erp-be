@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::domain::{TransferStatus, WarehouseTransfer, TransferLineItem};
+use crate::domain::WarehouseTransfer;
 
 #[derive(Debug, Serialize)]
 pub struct TransferResponse {
@@ -38,14 +38,16 @@ impl TransferResponse {
             from_warehouse_id: transfer.from_warehouse_id,
             to_warehouse_id: transfer.to_warehouse_id,
             status: transfer.status.as_str().to_string(),
-            line_items: transfer.line_items.into_iter().map(|item| {
-                TransferItemResponse {
+            line_items: transfer
+                .line_items
+                .into_iter()
+                .map(|item| TransferItemResponse {
                     id: item.id,
                     sku_id: item.sku_id,
                     requested_quantity: item.requested_quantity,
                     transferred_quantity: item.transferred_quantity,
-                }
-            }).collect(),
+                })
+                .collect(),
             initiated_by: transfer.initiated_by,
             approved_by: transfer.approved_by,
             initiated_at: transfer.initiated_at,

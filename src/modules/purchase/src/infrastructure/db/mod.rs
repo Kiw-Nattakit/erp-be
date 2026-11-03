@@ -10,17 +10,16 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::prelude::ToPrimitive;
 use sea_orm::prelude::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
 use entity::{gr_line_items, grs, po_line_items, pos, pr_line_items, prs};
 
 use crate::domain::{
-    GoodsReceipt, GRLineItem, GRStatus, POLineItem, POStatus, PRLineItem, PRStatus,
-    PurchaseOrder, PurchaseRequisition, Quantity, RepositoryError,
-    PurchaseRepository as PurchaseRepositoryTrait,
+    GRLineItem, GRStatus, GoodsReceipt, POLineItem, POStatus, PRLineItem, PRStatus, PurchaseOrder,
+    PurchaseRepository as PurchaseRepositoryTrait, PurchaseRequisition, Quantity, RepositoryError,
 };
 
 #[derive(Clone)]
@@ -171,7 +170,10 @@ fn po_active(po: &PurchaseOrder) -> pos::ActiveModel {
     let total: i64 = po
         .line_items
         .iter()
-        .map(|item| item.unit_price.saturating_mul(item.ordered_quantity.value()))
+        .map(|item| {
+            item.unit_price
+                .saturating_mul(item.ordered_quantity.value())
+        })
         .sum();
 
     pos::ActiveModel {
@@ -540,10 +542,14 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
     async fn find_grs(
         &self,
         status: Option<GRStatus>,
+        warehouse_id: Option<Uuid>,
     ) -> Result<Vec<GoodsReceipt>, RepositoryError> {
         let mut query = grs::Entity::find();
         if let Some(status) = status {
             query = query.filter(grs::Column::Status.eq(status.as_str()));
+        }
+        if let Some(warehouse_id) = warehouse_id {
+            query = query.filter(grs::Column::WarehouseId.eq(warehouse_id));
         }
 
         let headers = query
@@ -575,6 +581,40 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
                 gr_to_domain(header, own)
             })
             .collect())
+    }
+
+    async fn next_document_number(
+        &self,
+        doc_type: &str,
+        prefix: &str,
+    ) -> Result<String, RepositoryError> {
+        let period = Utc::now().format("%Y%m%d").to_string();
+
+        // Atomic increment: ไม่มี race แม้มีหลาย request พร้อมกัน
+        let statement = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"
+            INSERT INTO document_sequences (doc_type, period, last_number, updated_at)
+            VALUES ($1, $2, 1, now())
+            ON CONFLICT (doc_type, period)
+            DO UPDATE SET last_number = document_sequences.last_number + 1, updated_at = now()
+            RETURNING last_number
+            "#,
+            [doc_type.into(), period.clone().into()],
+        );
+
+        let row = self
+            .db
+            .query_one(statement)
+            .await
+            .map_err(map_db_err)?
+            .ok_or_else(|| {
+                RepositoryError::NotFound("document_sequences returned no row".to_string())
+            })?;
+
+        let number: i64 = row.try_get("", "last_number").map_err(map_db_err)?;
+
+        Ok(format!("{}-{}-{:04}", prefix, period, number))
     }
 }
 

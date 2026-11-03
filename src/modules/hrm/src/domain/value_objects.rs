@@ -167,7 +167,10 @@ mod tests {
     #[test]
     fn test_leave_status_from_str() {
         assert_eq!(LeaveStatus::from_str("PENDING"), Some(LeaveStatus::Pending));
-        assert_eq!(LeaveStatus::from_str("approved"), Some(LeaveStatus::Approved));
+        assert_eq!(
+            LeaveStatus::from_str("approved"),
+            Some(LeaveStatus::Approved)
+        );
         assert_eq!(LeaveStatus::from_str("INVALID"), None);
     }
 
@@ -186,9 +189,18 @@ mod tests {
 
     #[test]
     fn test_approval_status_from_str() {
-        assert_eq!(ApprovalStatus::from_str("PENDING"), Some(ApprovalStatus::Pending));
-        assert_eq!(ApprovalStatus::from_str("Approved"), Some(ApprovalStatus::Approved));
-        assert_eq!(ApprovalStatus::from_str("REJECTED"), Some(ApprovalStatus::Rejected));
+        assert_eq!(
+            ApprovalStatus::from_str("PENDING"),
+            Some(ApprovalStatus::Pending)
+        );
+        assert_eq!(
+            ApprovalStatus::from_str("Approved"),
+            Some(ApprovalStatus::Approved)
+        );
+        assert_eq!(
+            ApprovalStatus::from_str("REJECTED"),
+            Some(ApprovalStatus::Rejected)
+        );
     }
 
     #[test]

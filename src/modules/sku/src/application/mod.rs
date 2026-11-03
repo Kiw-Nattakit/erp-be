@@ -1,11 +1,11 @@
 //! SKU Application Module
 
 pub mod commands;
-pub mod queries;
 pub mod dto;
+pub mod queries;
 pub mod service;
 
 pub use commands::*;
-pub use queries::*;
 pub use dto::*;
+pub use queries::*;
 pub use service::SkuService;

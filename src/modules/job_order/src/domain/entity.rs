@@ -76,11 +76,11 @@ impl JobOrder {
             (JobOrderStatus::InProgress, JobOrderStatus::Cancelled) => true,
             _ => false,
         };
-        
+
         if !valid {
             return Err(DomainError::InvalidStatusTransition);
         }
-        
+
         self.status = new_status;
         self.updated_at = Utc::now();
         Ok(())

@@ -1,5 +1,5 @@
 //! Create notification table
-//! 
+//!
 //! This migration creates the notifications table for storing system notifications
 //! such as leave request submissions, approvals, and rejections.
 
@@ -34,7 +34,11 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(false),
                     )
-                    .col(ColumnDef::new(Notification::ReadAt).timestamp_with_time_zone().null())
+                    .col(
+                        ColumnDef::new(Notification::ReadAt)
+                            .timestamp_with_time_zone()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(Notification::DeliveryMethod)
                             .string()
@@ -46,7 +50,11 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(false),
                     )
-                    .col(ColumnDef::new(Notification::DeliveredAt).timestamp_with_time_zone().null())
+                    .col(
+                        ColumnDef::new(Notification::DeliveredAt)
+                            .timestamp_with_time_zone()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(Notification::CreatedAt)
                             .timestamp_with_time_zone()
@@ -70,7 +78,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for notifications
         manager
             .create_index(
@@ -81,7 +89,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -91,7 +99,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -101,7 +109,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -111,7 +119,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         Ok(())
     }
 
@@ -119,7 +127,7 @@ impl MigrationTrait for Migration {
         manager
             .drop_table(Table::drop().table(Notification::Table).to_owned())
             .await?;
-        
+
         Ok(())
     }
 }

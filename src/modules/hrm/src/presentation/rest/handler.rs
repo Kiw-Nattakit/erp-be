@@ -20,10 +20,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::application::{
-    ApprovalService, ApprovalResponse, ApproveRequest, CreateLeaveRequestDto, CreateLeaveTypeDto,
-    LeaveBalanceResponse, LeaveRequestResponse, LeaveTypeResponse, LeaveService,
-    NotificationResponse, RejectRequest, UnreadCountResponse, UpdateLeaveRequestDto,
-    UpdateLeaveTypeDto,
+    ApprovalResponse, ApprovalService, ApproveRequest, CreateLeaveRequestDto, CreateLeaveTypeDto,
+    LeaveBalanceResponse, LeaveRequestResponse, LeaveService, NotificationResponse, RejectRequest,
+    UnreadCountResponse, UpdateLeaveRequestDto, UpdateLeaveTypeDto,
 };
 use common::RequestUser;
 
@@ -108,7 +107,10 @@ pub fn create_router(
         .route("/leave-types/:id", delete(delete_leave_type))
         // Leave Balances
         .route("/leave-balances", get(list_my_leave_balances))
-        .route("/leave-balances/:employee_id", get(list_employee_leave_balances))
+        .route(
+            "/leave-balances/:employee_id",
+            get(list_employee_leave_balances),
+        )
         // Leave Requests
         .route("/leave-requests", get(list_my_leave_requests))
         .route("/leave-requests/:id", get(get_leave_request))
@@ -173,9 +175,7 @@ async fn resolve_employee(
 // ============================================================================
 
 /// `GET /api/modules/hrm/employees` - active employees, for approver pickers.
-async fn list_employees(
-    State(state): State<AppState>,
-) -> Result<impl IntoResponse, AppError> {
+async fn list_employees(State(state): State<AppState>) -> Result<impl IntoResponse, AppError> {
     let employees = state
         .employee_repo
         .find_active()
@@ -198,7 +198,10 @@ async fn list_leave_types(
     State(state): State<AppState>,
     Query(query): Query<ListLeaveTypesQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let leave_types = state.leave_service.list_leave_types(query.active_only).await?;
+    let leave_types = state
+        .leave_service
+        .list_leave_types(query.active_only)
+        .await?;
     Ok(Json(leave_types))
 }
 

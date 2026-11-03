@@ -74,7 +74,9 @@ impl LeaveRequest {
             start_date,
             end_date,
             total_days,
-            reason: reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
+            reason: reason
+                .map(|r| r.trim().to_string())
+                .filter(|r| !r.is_empty()),
             status: LeaveStatus::Pending,
             rejection_reason: None,
             contact_phone,
@@ -131,7 +133,7 @@ impl LeaveRequest {
     pub fn calculate_working_days(start_date: NaiveDate, end_date: NaiveDate) -> Decimal {
         let mut count = 0;
         let mut current = start_date;
-        
+
         while current <= end_date {
             let weekday = current.weekday();
             // Weekdays: Monday (1) to Friday (5)
@@ -140,7 +142,7 @@ impl LeaveRequest {
             }
             current = current.succ_opt().unwrap_or(current);
         }
-        
+
         Decimal::from(count)
     }
 
@@ -162,11 +164,12 @@ impl LeaveRequest {
     /// Cancel the request
     pub fn cancel(&mut self) -> Result<(), DomainError> {
         if !self.can_cancel() {
-            return Err(DomainError::InvalidStatus(
-                format!("Cannot cancel request with status: {}", self.status),
-            ));
+            return Err(DomainError::InvalidStatus(format!(
+                "Cannot cancel request with status: {}",
+                self.status
+            )));
         }
-        
+
         self.status = LeaveStatus::Cancelled;
         self.processed_at = Some(Utc::now());
         self.version += 1;
@@ -181,7 +184,7 @@ impl LeaveRequest {
                 self.status
             )));
         }
-        
+
         self.status = LeaveStatus::Approved;
         self.processed_at = Some(Utc::now());
         self.processed_by = Some(approver_id);
@@ -197,7 +200,7 @@ impl LeaveRequest {
                 self.status
             )));
         }
-        
+
         self.status = LeaveStatus::Rejected;
         self.rejection_reason = Some(reason);
         self.processed_at = Some(Utc::now());
@@ -239,12 +242,14 @@ impl LeaveRequest {
         self.start_date = start_date;
         self.end_date = end_date;
         self.total_days = total_days;
-        self.reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        self.reason = reason
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty());
         self.contact_phone = contact_phone;
         self.contact_email = contact_email;
         self.assigned_person_id = assigned_person_id;
         self.version += 1;
-        
+
         Ok(())
     }
 
@@ -268,7 +273,7 @@ mod tests {
     fn test_create_leave_request() {
         let start = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
         let end = NaiveDate::from_ymd_opt(2024, 1, 17).unwrap();
-        
+
         let request = LeaveRequest::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -290,7 +295,7 @@ mod tests {
     fn test_invalid_date_range() {
         let start = NaiveDate::from_ymd_opt(2024, 1, 17).unwrap();
         let end = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
-        
+
         let result = LeaveRequest::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -310,7 +315,7 @@ mod tests {
     fn test_cancel_request() {
         let start = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
         let end = NaiveDate::from_ymd_opt(2024, 1, 17).unwrap();
-        
+
         let mut request = LeaveRequest::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -332,7 +337,7 @@ mod tests {
     fn test_reject_request() {
         let start = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
         let end = NaiveDate::from_ymd_opt(2024, 1, 17).unwrap();
-        
+
         let mut request = LeaveRequest::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -347,9 +352,14 @@ mod tests {
         .unwrap();
 
         let approver_id = Uuid::new_v4();
-        request.reject(approver_id, "Insufficient reason".to_string()).unwrap();
+        request
+            .reject(approver_id, "Insufficient reason".to_string())
+            .unwrap();
         assert_eq!(request.status, LeaveStatus::Rejected);
-        assert_eq!(request.rejection_reason, Some("Insufficient reason".to_string()));
+        assert_eq!(
+            request.rejection_reason,
+            Some("Insufficient reason".to_string())
+        );
     }
 
     #[test]
@@ -358,7 +368,7 @@ mod tests {
         let start = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap(); // Monday
         let end = NaiveDate::from_ymd_opt(2024, 1, 19).unwrap(); // Friday
         assert_eq!(LeaveRequest::calculate_working_days(start, end), dec!(5));
-        
+
         // Monday to Sunday = 5 working days (weekend excluded)
         let end2 = NaiveDate::from_ymd_opt(2024, 1, 21).unwrap(); // Sunday
         assert_eq!(LeaveRequest::calculate_working_days(start, end2), dec!(5));

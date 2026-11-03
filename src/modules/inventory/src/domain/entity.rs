@@ -33,7 +33,9 @@ impl InventoryItem {
             return Err(DomainError::InvalidItemName);
         }
         if location.trim().is_empty() {
-            return Err(DomainError::Validation("Location cannot be empty".to_string()));
+            return Err(DomainError::Validation(
+                "Location cannot be empty".to_string(),
+            ));
         }
         let now = Utc::now();
         Ok(Self {
@@ -59,7 +61,9 @@ impl InventoryItem {
             return Err(DomainError::InvalidItemName);
         }
         if location.trim().is_empty() {
-            return Err(DomainError::Validation("Location cannot be empty".to_string()));
+            return Err(DomainError::Validation(
+                "Location cannot be empty".to_string(),
+            ));
         }
         self.name = name.trim().to_string();
         self.description = description;
@@ -133,7 +137,8 @@ mod tests {
             Quantity::new(qty).unwrap(),
             "Zone A-1".to_string(),
             Uuid::new_v4(),
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     #[test]
@@ -151,7 +156,8 @@ mod tests {
             "Updated Name".to_string(),
             Some("New description".to_string()),
             "Zone B-2".to_string(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(item.name, "Updated Name");
         assert_eq!(item.location, "Zone B-2");
     }

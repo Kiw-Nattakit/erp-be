@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use super::{DomainError, Supplier, SupplierCode};
 use super::error::RepositoryError;
+use super::{Supplier, SupplierCode};
 
 #[async_trait]
 pub trait SupplierRepository: Send + Sync {

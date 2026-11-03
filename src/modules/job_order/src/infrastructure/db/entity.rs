@@ -1,7 +1,6 @@
 //! SeaORM Entity for job_orders table
 
 use sea_orm::entity::prelude::*;
-use chrono::{DateTime, Utc};
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "job_orders")]

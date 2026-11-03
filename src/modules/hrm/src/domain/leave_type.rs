@@ -72,7 +72,9 @@ impl LeaveType {
             id: Uuid::new_v4(),
             code: code.to_uppercase(),
             name: name.trim().to_string(),
-            description: description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
+            description: description
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty()),
             default_days,
             is_paid,
             is_active: true,

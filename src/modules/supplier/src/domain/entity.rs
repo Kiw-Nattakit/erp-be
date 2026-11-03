@@ -13,28 +13,28 @@ pub struct SupplierCode(String);
 impl SupplierCode {
     pub fn new(code: impl Into<String>) -> Result<Self, DomainError> {
         let code = code.into().to_uppercase();
-        
+
         if code.len() < 2 {
             return Err(DomainError::InvalidSupplierCode(
                 "Supplier code must be at least 2 characters".to_string(),
             ));
         }
-        
+
         if code.len() > 50 {
             return Err(DomainError::InvalidSupplierCode(
                 "Supplier code must not exceed 50 characters".to_string(),
             ));
         }
-        
+
         if !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(DomainError::InvalidSupplierCode(
                 "Supplier code must contain only letters, numbers, and dashes".to_string(),
             ));
         }
-        
+
         Ok(Self(code))
     }
-    
+
     pub fn value(&self) -> &str {
         &self.0
     }
@@ -79,7 +79,7 @@ impl Supplier {
                 "Supplier name cannot be empty".to_string(),
             ));
         }
-        
+
         // Validate email if provided
         if let Some(ref email) = email {
             if !email.contains('@') {
@@ -88,7 +88,7 @@ impl Supplier {
                 ));
             }
         }
-        
+
         // Validate tax_id if provided (13 digits for Thailand)
         if let Some(ref tax_id) = tax_id {
             if !tax_id.chars().all(|c| c.is_ascii_digit()) || tax_id.len() != 13 {
@@ -97,24 +97,32 @@ impl Supplier {
                 ));
             }
         }
-        
+
         let now = Utc::now();
         Ok(Self {
             id: Uuid::new_v4(),
             supplier_code,
             name: name.trim().to_string(),
-            contact_person: contact_person.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
+            contact_person: contact_person
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty()),
             email,
-            phone: phone.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()),
-            address: address.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+            phone: phone
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty()),
+            address: address
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty()),
             tax_id: tax_id.filter(|t| !t.is_empty()),
-            payment_terms: payment_terms.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()),
+            payment_terms: payment_terms
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty()),
             is_active: true,
             created_at: now,
             updated_at: now,
         })
     }
-    
+
     #[allow(clippy::too_many_arguments)]
     pub fn restore(
         id: Uuid,
@@ -135,7 +143,7 @@ impl Supplier {
                 "Supplier name cannot be empty".to_string(),
             ));
         }
-        
+
         Ok(Self {
             id,
             supplier_code,
@@ -151,17 +159,17 @@ impl Supplier {
             updated_at,
         })
     }
-    
+
     pub fn deactivate(&mut self) {
         self.is_active = false;
         self.updated_at = Utc::now();
     }
-    
+
     pub fn activate(&mut self) {
         self.is_active = true;
         self.updated_at = Utc::now();
     }
-    
+
     pub fn update(
         &mut self,
         name: String,
@@ -177,7 +185,7 @@ impl Supplier {
                 "Supplier name cannot be empty".to_string(),
             ));
         }
-        
+
         if let Some(ref email) = email {
             if !email.contains('@') {
                 return Err(DomainError::InvalidSupplierEmail(
@@ -185,7 +193,7 @@ impl Supplier {
                 ));
             }
         }
-        
+
         if let Some(ref tax_id) = tax_id {
             if !tax_id.chars().all(|c| c.is_ascii_digit()) || tax_id.len() != 13 {
                 return Err(DomainError::InvalidTaxId(
@@ -193,14 +201,22 @@ impl Supplier {
                 ));
             }
         }
-        
+
         self.name = name.trim().to_string();
-        self.contact_person = contact_person.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+        self.contact_person = contact_person
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty());
         self.email = email.filter(|e| !e.is_empty());
-        self.phone = phone.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-        self.address = address.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        self.phone = phone
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        self.address = address
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty());
         self.tax_id = tax_id.filter(|t| !t.is_empty());
-        self.payment_terms = payment_terms.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+        self.payment_terms = payment_terms
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
         self.updated_at = Utc::now();
         Ok(())
     }
@@ -209,7 +225,7 @@ impl Supplier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_create_supplier() {
         let supplier = Supplier::new(
@@ -221,12 +237,13 @@ mod tests {
             Some("123 Main St".to_string()),
             Some("1234567890123".to_string()),
             Some("NET 30".to_string()),
-        ).unwrap();
-        
+        )
+        .unwrap();
+
         assert_eq!(supplier.name, "Test Supplier");
         assert!(supplier.is_active);
     }
-    
+
     #[test]
     fn test_invalid_email() {
         let result = Supplier::new(
@@ -239,10 +256,10 @@ mod tests {
             None,
             None,
         );
-        
+
         assert!(result.is_err());
     }
-    
+
     #[test]
     fn test_invalid_tax_id() {
         let result = Supplier::new(
@@ -255,7 +272,7 @@ mod tests {
             Some("12345".to_string()), // Invalid: not 13 digits
             None,
         );
-        
+
         assert!(result.is_err());
     }
 }

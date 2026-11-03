@@ -1,7 +1,6 @@
 //! SeaORM Entity for inventory_items table
 
 use sea_orm::entity::prelude::*;
-use chrono::Utc;
 
 /// SeaORM Entity Model
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]

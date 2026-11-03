@@ -12,10 +12,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::{
-    CreateSupplierCommand, CreateSupplierResponse, 
-    DeleteSupplierResponse, ListSuppliersQuery, 
-    SupplierResponse, UpdateSupplierCommand, 
-    UpdateSupplierResponse, SupplierService,
+    CreateSupplierCommand, ListSuppliersQuery, SupplierService, UpdateSupplierCommand,
 };
 use crate::domain::DomainError;
 
@@ -32,7 +29,7 @@ struct ErrorResponse {
 
 pub fn create_router(service: Arc<SupplierService>) -> Router {
     let state = AppState { service };
-    
+
     Router::new()
         .route("/", get(list_suppliers))
         .route("/", post(create_supplier))
@@ -98,43 +95,29 @@ impl IntoResponse for AppError {
                 "DUPLICATE_SUPPLIER_CODE",
                 format!("Supplier code already exists: {}", code),
             ),
-            DomainError::InvalidSupplierCode(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_SUPPLIER_CODE",
-                msg,
-            ),
-            DomainError::InvalidSupplierName(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_SUPPLIER_NAME",
-                msg,
-            ),
-            DomainError::InvalidSupplierEmail(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_EMAIL",
-                msg,
-            ),
-            DomainError::InvalidTaxId(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_TAX_ID",
-                msg,
-            ),
-            DomainError::Validation(msg) => (
-                StatusCode::BAD_REQUEST,
-                "VALIDATION_ERROR",
-                msg,
-            ),
+            DomainError::InvalidSupplierCode(msg) => {
+                (StatusCode::BAD_REQUEST, "INVALID_SUPPLIER_CODE", msg)
+            }
+            DomainError::InvalidSupplierName(msg) => {
+                (StatusCode::BAD_REQUEST, "INVALID_SUPPLIER_NAME", msg)
+            }
+            DomainError::InvalidSupplierEmail(msg) => {
+                (StatusCode::BAD_REQUEST, "INVALID_EMAIL", msg)
+            }
+            DomainError::InvalidTaxId(msg) => (StatusCode::BAD_REQUEST, "INVALID_TAX_ID", msg),
+            DomainError::Validation(msg) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg),
             _ => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
                 "An unexpected error occurred".to_string(),
             ),
         };
-        
+
         let body = Json(ErrorResponse {
             error: message,
             code: code.to_string(),
         });
-        
+
         (status, body).into_response()
     }
 }
@@ -147,6 +130,9 @@ impl From<DomainError> for AppError {
 
 impl From<crate::domain::RepositoryError> for AppError {
     fn from(err: crate::domain::RepositoryError) -> Self {
-        AppError(DomainError::Validation(format!("Database error: {:?}", err)))
+        AppError(DomainError::Validation(format!(
+            "Database error: {:?}",
+            err
+        )))
     }
 }

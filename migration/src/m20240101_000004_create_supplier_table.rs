@@ -34,7 +34,11 @@ impl MigrationTrait for Migration {
                     .col(ColumnDef::new(Supplier::Phone).string_len(50).null())
                     .col(ColumnDef::new(Supplier::Address).text().null())
                     .col(ColumnDef::new(Supplier::TaxId).string_len(20).null())
-                    .col(ColumnDef::new(Supplier::PaymentTerms).string_len(100).null())
+                    .col(
+                        ColumnDef::new(Supplier::PaymentTerms)
+                            .string_len(100)
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(Supplier::IsActive)
                             .boolean()

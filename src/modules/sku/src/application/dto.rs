@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::super::domain::{Sku, Quantity};
+use super::super::domain::Sku;
 
 /// Response DTO for SKU data
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,7 +57,7 @@ impl PaginatedSkuResponse {
         } else {
             0
         };
-        
+
         Self {
             data: data.into_iter().map(SkuResponse::from).collect(),
             total,

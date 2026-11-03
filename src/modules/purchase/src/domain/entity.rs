@@ -17,20 +17,30 @@ impl Quantity {
         }
         Ok(Self(value))
     }
-    
-    pub fn zero() -> Self { Self(0) }
-    pub fn value(&self) -> i64 { self.0 }
-    pub fn is_zero(&self) -> bool { self.0 == 0 }
+
+    pub fn zero() -> Self {
+        Self(0)
+    }
+    pub fn value(&self) -> i64 {
+        self.0
+    }
+    pub fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
 }
 
 impl std::ops::Add for Quantity {
     type Output = Self;
-    fn add(self, rhs: Self) -> Self::Output { Self(self.0 + rhs.0) }
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
 }
 
 impl std::ops::Sub for Quantity {
     type Output = Self;
-    fn sub(self, rhs: Self) -> Self::Output { Self(self.0 - rhs.0) }
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self(self.0 - rhs.0)
+    }
 }
 
 /// PR Status enum
@@ -53,7 +63,7 @@ impl PRStatus {
             PRStatus::Cancelled => "CANCELLED",
         }
     }
-    
+
     pub fn from_str(s: &str) -> Self {
         match s.to_uppercase().as_str() {
             "PENDING" => PRStatus::Pending,
@@ -85,7 +95,7 @@ impl POStatus {
             POStatus::Cancelled => "CANCELLED",
         }
     }
-    
+
     pub fn from_str(s: &str) -> Self {
         match s.to_uppercase().as_str() {
             "CONFIRMED" => POStatus::Confirmed,
@@ -199,17 +209,17 @@ impl PurchaseRequisition {
             updated_at: now,
         }
     }
-    
+
     pub fn add_line_item(&mut self, item: PRLineItem) {
         self.line_items.push(item);
         self.updated_at = Utc::now();
     }
-    
+
     pub fn remove_line_item(&mut self, item_id: Uuid) {
         self.line_items.retain(|i| i.id != item_id);
         self.updated_at = Utc::now();
     }
-    
+
     pub fn submit(&mut self) -> Result<(), DomainError> {
         if self.line_items.is_empty() {
             return Err(DomainError::Validation(
@@ -217,20 +227,22 @@ impl PurchaseRequisition {
             ));
         }
         if self.status != PRStatus::Draft {
-            return Err(DomainError::InvalidStatus(
-                format!("Cannot submit PR in {} status", self.status.as_str()),
-            ));
+            return Err(DomainError::InvalidStatus(format!(
+                "Cannot submit PR in {} status",
+                self.status.as_str()
+            )));
         }
         self.status = PRStatus::Pending;
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     pub fn approve(&mut self, approver_id: String) -> Result<(), DomainError> {
         if self.status != PRStatus::Pending {
-            return Err(DomainError::InvalidStatus(
-                format!("Cannot approve PR in {} status", self.status.as_str()),
-            ));
+            return Err(DomainError::InvalidStatus(format!(
+                "Cannot approve PR in {} status",
+                self.status.as_str()
+            )));
         }
         self.status = PRStatus::Approved;
         self.approved_at = Some(Utc::now());
@@ -238,18 +250,19 @@ impl PurchaseRequisition {
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     pub fn reject(&mut self) -> Result<(), DomainError> {
         if self.status != PRStatus::Pending {
-            return Err(DomainError::InvalidStatus(
-                format!("Cannot reject PR in {} status", self.status.as_str()),
-            ));
+            return Err(DomainError::InvalidStatus(format!(
+                "Cannot reject PR in {} status",
+                self.status.as_str()
+            )));
         }
         self.status = PRStatus::Rejected;
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     pub fn cancel(&mut self) -> Result<(), DomainError> {
         if self.status == PRStatus::Approved {
             return Err(DomainError::InvalidStatus(
@@ -274,12 +287,7 @@ pub struct POLineItem {
 }
 
 impl POLineItem {
-    pub fn new(
-        sku_id: Uuid,
-        ordered_quantity: Quantity,
-        unit_price: i64,
-        unit: String,
-    ) -> Self {
+    pub fn new(sku_id: Uuid, ordered_quantity: Quantity, unit_price: i64, unit: String) -> Self {
         Self {
             id: Uuid::new_v4(),
             sku_id,
@@ -289,11 +297,11 @@ impl POLineItem {
             unit,
         }
     }
-    
+
     pub fn receive(&mut self, quantity: Quantity) {
         self.received_quantity = self.received_quantity + quantity;
     }
-    
+
     pub fn is_fully_received(&self) -> bool {
         self.received_quantity.value() >= self.ordered_quantity.value()
     }
@@ -351,12 +359,12 @@ impl PurchaseOrder {
             updated_at: now,
         }
     }
-    
+
     pub fn add_line_item(&mut self, item: POLineItem) {
         self.line_items.push(item);
         self.updated_at = Utc::now();
     }
-    
+
     pub fn confirm(&mut self) -> Result<(), DomainError> {
         if self.line_items.is_empty() {
             return Err(DomainError::Validation(
@@ -364,15 +372,16 @@ impl PurchaseOrder {
             ));
         }
         if self.status != POStatus::Draft {
-            return Err(DomainError::InvalidStatus(
-                format!("Cannot confirm PO in {} status", self.status.as_str()),
-            ));
+            return Err(DomainError::InvalidStatus(format!(
+                "Cannot confirm PO in {} status",
+                self.status.as_str()
+            )));
         }
         self.status = POStatus::Confirmed;
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     pub fn cancel(&mut self) -> Result<(), DomainError> {
         if self.status == POStatus::Received {
             return Err(DomainError::InvalidStatus(
@@ -383,7 +392,7 @@ impl PurchaseOrder {
         self.updated_at = Utc::now();
         Ok(())
     }
-    
+
     pub fn update_received_quantity(&mut self, sku_id: Uuid, received_qty: Quantity) {
         for item in &mut self.line_items {
             if item.sku_id == sku_id {
@@ -393,15 +402,19 @@ impl PurchaseOrder {
         self.check_status();
         self.updated_at = Utc::now();
     }
-    
+
     fn check_status(&mut self) {
-        let total_ordered: i64 = self.line_items.iter()
+        let total_ordered: i64 = self
+            .line_items
+            .iter()
             .map(|i| i.ordered_quantity.value())
             .sum();
-        let total_received: i64 = self.line_items.iter()
+        let total_received: i64 = self
+            .line_items
+            .iter()
             .map(|i| i.received_quantity.value())
             .sum();
-        
+
         if total_received == 0 {
             self.status = POStatus::Confirmed;
         } else if total_received >= total_ordered {
@@ -411,9 +424,10 @@ impl PurchaseOrder {
             self.status = POStatus::PartiallyReceived;
         }
     }
-    
+
     pub fn total_amount(&self) -> i64 {
-        self.line_items.iter()
+        self.line_items
+            .iter()
             .map(|i| i.ordered_quantity.value() * i.unit_price)
             .sum()
     }
@@ -485,14 +499,15 @@ impl GoodsReceipt {
             updated_at: now,
         }
     }
-    
+
     pub fn add_line_item(&mut self, item: GRLineItem) {
         self.line_items.push(item);
         self.updated_at = Utc::now();
     }
-    
+
     pub fn total_received_quantity(&self) -> i64 {
-        self.line_items.iter()
+        self.line_items
+            .iter()
             .map(|i| i.received_quantity.value())
             .sum()
     }

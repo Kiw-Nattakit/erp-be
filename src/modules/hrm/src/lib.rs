@@ -8,21 +8,16 @@
 //! - Multi-level approval workflow
 //! - Notification system
 
-pub mod domain;
 pub mod application;
+pub mod domain;
 pub mod infrastructure;
 pub mod presentation;
 
 // Re-exports
+pub use application::{command::CreateEmployeeCommand, dto::*, ApprovalService, LeaveService};
 pub use domain::{
-    Employee, DomainError, RepositoryError,
-    LeaveType, LeaveBalance, LeaveRequest, LeaveApproval, ApprovalChain, Notification,
-    LeaveStatus, ApprovalStatus, NotificationType,
-};
-pub use application::{
-    ApprovalService, LeaveService,
-    dto::*,
-    command::CreateEmployeeCommand,
+    ApprovalChain, ApprovalStatus, DomainError, Employee, LeaveApproval, LeaveBalance,
+    LeaveRequest, LeaveStatus, LeaveType, Notification, NotificationType, RepositoryError,
 };
 pub use infrastructure::PostgresEmployeeRepository;
 pub use presentation::rest::create_router;

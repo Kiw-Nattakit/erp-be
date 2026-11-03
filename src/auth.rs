@@ -84,8 +84,14 @@ impl Claims {
         self.is_admin() || self.modules.iter().any(|item| item == module)
     }
 
+    /// ยังไม่ถูกใช้ (Claims.warehouse_access ว่างเสมอ) แต่คงไว้สำหรับ multi-warehouse scope
+    #[allow(dead_code)]
     pub fn can_access_warehouse(&self, warehouse_id: &str) -> bool {
-        self.is_admin() || self.warehouse_access.iter().any(|item| item == warehouse_id)
+        self.is_admin()
+            || self
+                .warehouse_access
+                .iter()
+                .any(|item| item == warehouse_id)
     }
 }
 
@@ -99,7 +105,8 @@ impl AuthUser {
     }
 }
 
-/// Create JWT token with configurable secret
+/// Create JWT token with configurable secret (ไม่มี employee binding)
+#[allow(dead_code)]
 pub fn create_token(
     user_id: &str,
     role: &str,
@@ -172,11 +179,7 @@ impl AuthState {
 }
 
 fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
-    (
-        status,
-        Json(json!({ "error": message, "code": code })),
-    )
-        .into_response()
+    (status, Json(json!({ "error": message, "code": code }))).into_response()
 }
 
 fn bearer_token(request: &Request<Body>) -> Option<String> {
@@ -315,7 +318,10 @@ pub async fn require_module(request: Request<Body>, next: Next) -> Response {
     error_response(
         StatusCode::FORBIDDEN,
         "MODULE_ACCESS_DENIED",
-        &format!("Role '{}' has no access to module '{}'", claims.role, module),
+        &format!(
+            "Role '{}' has no access to module '{}'",
+            claims.role, module
+        ),
     )
 }
 
@@ -327,7 +333,15 @@ mod tests {
 
     #[test]
     fn test_token_roundtrip() {
-        let token = create_token("user1", "admin", vec!["inventory".to_string()], vec![], TEST_SECRET, 24).unwrap();
+        let token = create_token(
+            "user1",
+            "admin",
+            vec!["inventory".to_string()],
+            vec![],
+            TEST_SECRET,
+            24,
+        )
+        .unwrap();
         let claims = validate_token(&token, TEST_SECRET).unwrap();
         assert_eq!(claims.sub, "user1");
         assert!(claims.is_admin());
@@ -342,7 +356,13 @@ mod tests {
 
     #[test]
     fn test_warehouse_access() {
-        let claims = Claims::new("user1", "user", vec![], vec!["wh-001".to_string(), "wh-002".to_string()], 24);
+        let claims = Claims::new(
+            "user1",
+            "user",
+            vec![],
+            vec!["wh-001".to_string(), "wh-002".to_string()],
+            24,
+        );
         assert!(claims.can_access_warehouse("wh-001"));
         assert!(!claims.can_access_warehouse("wh-003"));
     }
@@ -367,8 +387,14 @@ mod tests {
     #[test]
     fn test_module_for_path() {
         assert_eq!(module_for_path("/api/v1/purchase/orders"), Some("purchase"));
-        assert_eq!(module_for_path("/api/modules/hrm/leave-requests"), Some("hrm"));
-        assert_eq!(module_for_path("/api/v1/inventory/balance"), Some("inventory"));
+        assert_eq!(
+            module_for_path("/api/modules/hrm/leave-requests"),
+            Some("hrm")
+        );
+        assert_eq!(
+            module_for_path("/api/v1/inventory/balance"),
+            Some("inventory")
+        );
         assert_eq!(module_for_path("/api/auth/me"), None);
     }
 

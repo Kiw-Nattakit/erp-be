@@ -1,13 +1,11 @@
 //! PostgreSQL Repository Implementation
 
-use sea_orm::{
-    ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder,
-};
-use uuid::Uuid;
 use chrono::{DateTime, Utc};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
+use uuid::Uuid;
 
-use crate::domain::{InventoryItem, Quantity, RepositoryError, Sku};
 use super::db::Entity;
+use crate::domain::{InventoryItem, Quantity, RepositoryError, Sku};
 
 // Postgres Repository
 #[derive(Clone)]
@@ -31,13 +29,19 @@ impl PostgresInventoryRepository {
 
     pub async fn save(&self, item: &InventoryItem) -> Result<(), RepositoryError> {
         let active_model = domain_to_active(item);
-        active_model.insert(&self.db).await.map_err(RepositoryError::Database)?;
+        active_model
+            .insert(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
         Ok(())
     }
 
     pub async fn update(&self, item: &InventoryItem) -> Result<(), RepositoryError> {
         let active_model = domain_to_active(item);
-        active_model.update(&self.db).await.map_err(RepositoryError::Database)?;
+        active_model
+            .update(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
         Ok(())
     }
 
@@ -64,10 +68,10 @@ impl PostgresInventoryRepository {
 fn model_to_domain(model: super::db::Model) -> InventoryItem {
     let sku = Sku::new(&model.sku).unwrap_or_else(|_| Sku::new("UNKNOWN").unwrap());
     let quantity = Quantity::new(model.quantity).unwrap_or_else(|_| Quantity::zero());
-    
+
     // Convert NaiveDateTime to DateTime<Utc>
     let to_utc = |dt: chrono::NaiveDateTime| DateTime::<Utc>::from_naive_utc_and_offset(dt, Utc);
-    
+
     InventoryItem::restore(
         model.id,
         sku,
@@ -87,17 +91,18 @@ fn model_to_domain(model: super::db::Model) -> InventoryItem {
             Quantity::zero(),
             "Unknown".to_string(),
             model.warehouse_id,
-        ).unwrap()
+        )
+        .unwrap()
     })
 }
 
 // Helper: Convert Domain Entity to SeaORM ActiveModel
 fn domain_to_active(item: &InventoryItem) -> super::db::ActiveModel {
     use sea_orm::ActiveValue::Set;
-    
+
     // Convert DateTime<Utc> to NaiveDateTime
     let to_naive = |dt: DateTime<Utc>| dt.naive_utc();
-    
+
     super::db::ActiveModel {
         id: Set(item.id),
         sku: Set(item.sku.value().to_string()),

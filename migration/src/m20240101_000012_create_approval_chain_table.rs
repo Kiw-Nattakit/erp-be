@@ -1,5 +1,5 @@
 //! Create approval chain table
-//! 
+//!
 //! This migration creates the approval_chains table for managing
 //! custom approval hierarchies for specific employees or leave types.
 //! This allows overriding the default manager-based approval flow.
@@ -24,7 +24,12 @@ impl MigrationTrait for Migration {
                     )
                     .col(ColumnDef::new(ApprovalChain::EmployeeId).uuid().not_null())
                     .col(ColumnDef::new(ApprovalChain::LeaveTypeId).uuid().not_null())
-                    .col(ColumnDef::new(ApprovalChain::Level).integer().not_null().default(1))
+                    .col(
+                        ColumnDef::new(ApprovalChain::Level)
+                            .integer()
+                            .not_null()
+                            .default(1),
+                    )
                     .col(ColumnDef::new(ApprovalChain::ApproverId).uuid().not_null())
                     .col(
                         ColumnDef::new(ApprovalChain::IsActive)
@@ -71,7 +76,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create unique index for employee, leave_type, level
         manager
             .create_index(
@@ -85,7 +90,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for approval_chains
         manager
             .create_index(
@@ -96,7 +101,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -106,7 +111,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -118,7 +123,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         Ok(())
     }
 
@@ -126,7 +131,7 @@ impl MigrationTrait for Migration {
         manager
             .drop_table(Table::drop().table(ApprovalChain::Table).to_owned())
             .await?;
-        
+
         Ok(())
     }
 }

@@ -11,12 +11,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::application::{
-    CreateSkuCommand, CreateSkuResponse, 
-    DeleteSkuResponse, ListSkusQuery, 
-    SkuResponse, UpdateSkuCommand, 
-    UpdateSkuResponse, SkuService,
-};
+use crate::application::{CreateSkuCommand, ListSkusQuery, SkuService, UpdateSkuCommand};
 use crate::domain::DomainError;
 
 /// Application state for SKU handlers
@@ -35,7 +30,7 @@ struct ErrorResponse {
 /// Create the SKU router
 pub fn create_router(service: Arc<SkuService>) -> Router {
     let state = AppState { service };
-    
+
     Router::new()
         .route("/", get(list_skus))
         .route("/", post(create_sku))
@@ -107,38 +102,22 @@ impl IntoResponse for AppError {
                 "DUPLICATE_SKU_CODE",
                 format!("SKU code already exists: {}", code),
             ),
-            DomainError::InvalidSkuCode(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_SKU_CODE",
-                msg,
-            ),
-            DomainError::InvalidSkuName(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_SKU_NAME",
-                msg,
-            ),
-            DomainError::InvalidSkuUnit(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_SKU_UNIT",
-                msg,
-            ),
-            DomainError::Validation(msg) => (
-                StatusCode::BAD_REQUEST,
-                "VALIDATION_ERROR",
-                msg,
-            ),
+            DomainError::InvalidSkuCode(msg) => (StatusCode::BAD_REQUEST, "INVALID_SKU_CODE", msg),
+            DomainError::InvalidSkuName(msg) => (StatusCode::BAD_REQUEST, "INVALID_SKU_NAME", msg),
+            DomainError::InvalidSkuUnit(msg) => (StatusCode::BAD_REQUEST, "INVALID_SKU_UNIT", msg),
+            DomainError::Validation(msg) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg),
             _ => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
                 "An unexpected error occurred".to_string(),
             ),
         };
-        
+
         let body = Json(ErrorResponse {
             error: message,
             code: code.to_string(),
         });
-        
+
         (status, body).into_response()
     }
 }
@@ -151,6 +130,9 @@ impl From<DomainError> for AppError {
 
 impl From<crate::domain::RepositoryError> for AppError {
     fn from(err: crate::domain::RepositoryError) -> Self {
-        AppError(DomainError::Validation(format!("Database error: {:?}", err)))
+        AppError(DomainError::Validation(format!(
+            "Database error: {:?}",
+            err
+        )))
     }
 }

@@ -57,7 +57,7 @@ impl PaginatedSupplierResponse {
         } else {
             0
         };
-        
+
         Self {
             data: data.into_iter().map(SupplierResponse::from).collect(),
             total,

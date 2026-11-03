@@ -1,26 +1,19 @@
 //! Purchase Application Service
 
+use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;
-use chrono::Datelike;
-use rand::Rng;
-use sea_orm::DatabaseConnection;
 
 use inventory::application::stock_service::{self, AdjustRequest, StockReference};
 
 use crate::domain::{
-    DomainError,
-    GRLineItem, GoodsReceipt, GRStatus,
-    POLineItem, PurchaseOrder, POStatus,
-    PRLineItem, PurchaseRequisition, PRStatus,
-    Quantity,
-    PurchaseRepository,
+    DomainError, GRLineItem, GoodsReceipt, POLineItem, POStatus, PRLineItem, PRStatus,
+    PurchaseOrder, PurchaseRepository, PurchaseRequisition, Quantity,
 };
 
 use super::{
-    CreateGRCommand, CreatePOCommand, CreatePRCommand,
-    ApprovePRCommand, UpdatePOStatusCommand,
-    GoodsReceiptResponse, PurchaseOrderResponse, PurchaseRequisitionResponse,
+    ApprovePRCommand, CreateGRCommand, CreatePOCommand, CreatePRCommand, GoodsReceiptResponse,
+    PurchaseOrderResponse, PurchaseRequisitionResponse, UpdatePOStatusCommand,
 };
 
 pub struct PurchaseService {
@@ -31,47 +24,44 @@ pub struct PurchaseService {
 
 impl PurchaseService {
     pub fn new(repository: Arc<dyn PurchaseRepository>) -> Self {
-        Self { repository, db: None }
+        Self {
+            repository,
+            db: None,
+        }
     }
 
     /// Service with a live DB handle, so `create_gr` also moves stock and
     /// updates the referenced purchase order.
-    pub fn with_stock(
-        repository: Arc<dyn PurchaseRepository>,
-        db: DatabaseConnection,
-    ) -> Self {
-        Self { repository, db: Some(db) }
+    pub fn with_stock(repository: Arc<dyn PurchaseRepository>, db: DatabaseConnection) -> Self {
+        Self {
+            repository,
+            db: Some(db),
+        }
     }
-    
-    /// Generate PR number
-    fn generate_pr_number(&self) -> String {
-        let now = chrono::Utc::now();
-        format!("PR-{}{:02}{:02}-{:04}", now.year(), now.month(), now.day(), rand::random::<u16>() % 10000)
+
+    /// ออกเลขเอกสารจาก DB แบบ atomic (เดิมใช้ rand() → ชนกันแล้วได้ 500)
+    async fn next_number(&self, doc_type: &str, prefix: &str) -> Result<String, DomainError> {
+        self.repository
+            .next_document_number(doc_type, prefix)
+            .await
+            .map_err(DomainError::from)
     }
-    
-    /// Generate PO number
-    fn generate_po_number(&self) -> String {
-        let now = chrono::Utc::now();
-        format!("PO-{}{:02}{:02}-{:04}", now.year(), now.month(), now.day(), rand::random::<u16>() % 10000)
-    }
-    
-    /// Generate GR number
-    fn generate_gr_number(&self) -> String {
-        let now = chrono::Utc::now();
-        format!("GR-{}{:02}{:02}-{:04}", now.year(), now.month(), now.day(), rand::random::<u16>() % 10000)
-    }
-    
+
     // PR Operations
-    
-    pub async fn create_pr(&self, command: CreatePRCommand) -> Result<PurchaseRequisitionResponse, DomainError> {
+
+    pub async fn create_pr(
+        &self,
+        command: CreatePRCommand,
+    ) -> Result<PurchaseRequisitionResponse, DomainError> {
+        let pr_number = self.next_number("PR", "PR").await?;
         let mut pr = PurchaseRequisition::new(
-            self.generate_pr_number(),
+            pr_number,
             command.requester_id,
             command.requester_name,
             command.department,
             command.notes,
         );
-        
+
         for item in command.line_items {
             let qty = Quantity::new(item.requested_quantity)
                 .map_err(|e| DomainError::Validation(e.to_string()))?;
@@ -84,50 +74,89 @@ impl PurchaseService {
             );
             pr.add_line_item(line_item);
         }
-        
+
         pr.submit()?;
-        self.repository.save_pr(&pr).await.map_err(DomainError::from)?;
-        
+        self.repository
+            .save_pr(&pr)
+            .await
+            .map_err(DomainError::from)?;
+
         Ok(PurchaseRequisitionResponse::from(pr))
     }
-    
-    pub async fn approve_pr(&self, id: Uuid, command: ApprovePRCommand) -> Result<PurchaseRequisitionResponse, DomainError> {
-        let mut pr = self.repository.find_pr_by_id(id).await.map_err(DomainError::from)?
+
+    pub async fn approve_pr(
+        &self,
+        id: Uuid,
+        command: ApprovePRCommand,
+    ) -> Result<PurchaseRequisitionResponse, DomainError> {
+        let mut pr = self
+            .repository
+            .find_pr_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::PRNotFound(id.to_string()))?;
-        
+
         pr.approve(command.approver_id)?;
-        self.repository.update_pr(&pr).await.map_err(DomainError::from)?;
-        
+        self.repository
+            .update_pr(&pr)
+            .await
+            .map_err(DomainError::from)?;
+
         Ok(PurchaseRequisitionResponse::from(pr))
     }
-    
+
     pub async fn reject_pr(&self, id: Uuid) -> Result<PurchaseRequisitionResponse, DomainError> {
-        let mut pr = self.repository.find_pr_by_id(id).await.map_err(DomainError::from)?
+        let mut pr = self
+            .repository
+            .find_pr_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::PRNotFound(id.to_string()))?;
-        
+
         pr.reject()?;
-        self.repository.update_pr(&pr).await.map_err(DomainError::from)?;
-        
+        self.repository
+            .update_pr(&pr)
+            .await
+            .map_err(DomainError::from)?;
+
         Ok(PurchaseRequisitionResponse::from(pr))
     }
-    
+
     pub async fn get_pr(&self, id: Uuid) -> Result<PurchaseRequisitionResponse, DomainError> {
-        let pr = self.repository.find_pr_by_id(id).await.map_err(DomainError::from)?
+        let pr = self
+            .repository
+            .find_pr_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::PRNotFound(id.to_string()))?;
         Ok(PurchaseRequisitionResponse::from(pr))
     }
-    
-    pub async fn list_prs(&self, status: Option<String>) -> Result<Vec<PurchaseRequisitionResponse>, DomainError> {
+
+    pub async fn list_prs(
+        &self,
+        status: Option<String>,
+    ) -> Result<Vec<PurchaseRequisitionResponse>, DomainError> {
         let pr_status = status.map(|s| PRStatus::from_str(&s));
-        let prs = self.repository.find_prs(pr_status).await.map_err(DomainError::from)?;
-        Ok(prs.into_iter().map(PurchaseRequisitionResponse::from).collect())
+        let prs = self
+            .repository
+            .find_prs(pr_status)
+            .await
+            .map_err(DomainError::from)?;
+        Ok(prs
+            .into_iter()
+            .map(PurchaseRequisitionResponse::from)
+            .collect())
     }
-    
+
     // PO Operations
-    
-    pub async fn create_po(&self, command: CreatePOCommand) -> Result<PurchaseOrderResponse, DomainError> {
+
+    pub async fn create_po(
+        &self,
+        command: CreatePOCommand,
+    ) -> Result<PurchaseOrderResponse, DomainError> {
+        let po_number = self.next_number("PO", "PO").await?;
         let mut po = PurchaseOrder::new(
-            self.generate_po_number(),
+            po_number,
             command.pr_id,
             command.supplier_id,
             command.supplier_name,
@@ -137,7 +166,7 @@ impl PurchaseService {
             command.expected_delivery_date,
             command.notes,
         );
-        
+
         for item in command.line_items {
             let qty = Quantity::new(item.ordered_quantity)
                 .map_err(|e| DomainError::Validation(e.to_string()))?;
@@ -149,47 +178,84 @@ impl PurchaseService {
             );
             po.add_line_item(line_item);
         }
-        
+
         po.confirm()?;
-        self.repository.save_po(&po).await.map_err(DomainError::from)?;
-        
+        self.repository
+            .save_po(&po)
+            .await
+            .map_err(DomainError::from)?;
+
         Ok(PurchaseOrderResponse::from(po))
     }
-    
-    pub async fn update_po_status(&self, id: Uuid, command: UpdatePOStatusCommand) -> Result<PurchaseOrderResponse, DomainError> {
-        let mut po = self.repository.find_po_by_id(id).await.map_err(DomainError::from)?
+
+    pub async fn update_po_status(
+        &self,
+        id: Uuid,
+        command: UpdatePOStatusCommand,
+    ) -> Result<PurchaseOrderResponse, DomainError> {
+        let mut po = self
+            .repository
+            .find_po_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::PONotFound(id.to_string()))?;
-        
+
         let new_status = POStatus::from_str(&command.status);
         po.status = new_status;
-        
-        self.repository.update_po(&po).await.map_err(DomainError::from)?;
-        
+
+        self.repository
+            .update_po(&po)
+            .await
+            .map_err(DomainError::from)?;
+
         Ok(PurchaseOrderResponse::from(po))
     }
-    
+
     pub async fn get_po(&self, id: Uuid) -> Result<PurchaseOrderResponse, DomainError> {
-        let po = self.repository.find_po_by_id(id).await.map_err(DomainError::from)?
+        let po = self
+            .repository
+            .find_po_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::PONotFound(id.to_string()))?;
         Ok(PurchaseOrderResponse::from(po))
     }
-    
-    pub async fn list_pos(&self) -> Result<Vec<PurchaseOrderResponse>, DomainError> {
-        let pos = self.repository.find_pos(None).await.map_err(DomainError::from)?;
+
+    pub async fn list_pos(
+        &self,
+        status: Option<String>,
+        supplier_id: Option<Uuid>,
+    ) -> Result<Vec<PurchaseOrderResponse>, DomainError> {
+        let status = status.map(|raw| POStatus::from_str(&raw));
+        let mut pos = self
+            .repository
+            .find_pos(status)
+            .await
+            .map_err(DomainError::from)?;
+
+        // supplier filter ทำที่ service เพราะ trait ไม่ได้บังคับ (โกดัง/ผู้ขายมีไม่มาก)
+        if let Some(supplier_id) = supplier_id {
+            pos.retain(|po| po.supplier_id == Some(supplier_id));
+        }
+
         Ok(pos.into_iter().map(PurchaseOrderResponse::from).collect())
     }
-    
+
     // GR Operations
-    
-    pub async fn create_gr(&self, command: CreateGRCommand) -> Result<GoodsReceiptResponse, DomainError> {
+
+    pub async fn create_gr(
+        &self,
+        command: CreateGRCommand,
+    ) -> Result<GoodsReceiptResponse, DomainError> {
+        let gr_number = self.next_number("GR", "GR").await?;
         let mut gr = GoodsReceipt::new(
-            self.generate_gr_number(),
+            gr_number,
             command.po_id,
             command.warehouse_id,
             command.received_by,
             command.notes,
         );
-        
+
         for item in command.line_items {
             let qty = Quantity::new(item.received_quantity)
                 .map_err(|e| DomainError::Validation(e.to_string()))?;
@@ -201,8 +267,11 @@ impl PurchaseService {
             );
             gr.add_line_item(line_item);
         }
-        
-        self.repository.save_gr(&gr).await.map_err(DomainError::from)?;
+
+        self.repository
+            .save_gr(&gr)
+            .await
+            .map_err(DomainError::from)?;
 
         self.post_receipt_to_stock(&gr).await?;
         self.apply_receipt_to_po(&gr).await?;
@@ -297,15 +366,26 @@ impl PurchaseService {
 
         Ok(())
     }
-    
+
     pub async fn get_gr(&self, id: Uuid) -> Result<GoodsReceiptResponse, DomainError> {
-        let gr = self.repository.find_gr_by_id(id).await.map_err(DomainError::from)?
+        let gr = self
+            .repository
+            .find_gr_by_id(id)
+            .await
+            .map_err(DomainError::from)?
             .ok_or_else(|| DomainError::GRNotFound(id.to_string()))?;
         Ok(GoodsReceiptResponse::from(gr))
     }
-    
-    pub async fn list_grs(&self) -> Result<Vec<GoodsReceiptResponse>, DomainError> {
-        let grs = self.repository.find_grs(None).await.map_err(DomainError::from)?;
+
+    pub async fn list_grs(
+        &self,
+        warehouse_id: Option<Uuid>,
+    ) -> Result<Vec<GoodsReceiptResponse>, DomainError> {
+        let grs = self
+            .repository
+            .find_grs(None, warehouse_id)
+            .await
+            .map_err(DomainError::from)?;
         Ok(grs.into_iter().map(GoodsReceiptResponse::from).collect())
     }
 }

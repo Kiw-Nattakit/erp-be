@@ -10,7 +10,7 @@ use uuid::Uuid;
 pub trait DataCenterQuery: Send + Sync {
     /// Check if a data center has enough capacity
     fn check_capacity(&self, dc_id: Uuid, required: i32) -> Result<bool, QueryError>;
-    
+
     /// Get current usage percentage
     fn get_usage(&self, dc_id: Uuid) -> Result<f64, QueryError>;
 }

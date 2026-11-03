@@ -1,12 +1,12 @@
 //! Job Order Module
 
-pub mod domain;
 pub mod application;
+pub mod domain;
 pub mod infrastructure;
 pub mod presentation;
 
 // Re-exports
-pub use domain::{JobOrder, JobOrderStatus, Priority, DomainError};
-pub use application::{CreateJobOrderDto, JobOrderResponse, CreateJobOrderCommand};
+pub use application::{CreateJobOrderCommand, CreateJobOrderDto, JobOrderResponse};
+pub use domain::{DomainError, JobOrder, JobOrderStatus, Priority};
 pub use infrastructure::PostgresJobOrderRepository;
 pub use presentation::create_router;

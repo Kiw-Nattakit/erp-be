@@ -4,15 +4,14 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
-    routing::{get, post, put},
-    Router,
+    routing::get,
+    Json, Router,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::application::dto::{CreateItemDto, UpdateItemDto, ItemResponse};
-use crate::application::command::{CreateItemCommand, UpdateItemCommand};
+use crate::application::command::CreateItemCommand;
+use crate::application::dto::{CreateItemDto, ItemResponse};
 use crate::infrastructure::PostgresInventoryRepository;
 
 pub type AppState = PostgresInventoryRepository;
@@ -63,13 +62,14 @@ pub struct UpdateItemBody {
 pub async fn list_inventory(
     State(repo): State<AppState>,
 ) -> Result<Json<Vec<ItemResponse>>, HandlerError> {
-    let items = repo.list()
+    let items = repo
+        .list()
         .await
         .map_err(|_| HandlerError::Internal)?
         .iter()
         .map(ItemResponse::from)
         .collect();
-    
+
     Ok(Json(items))
 }
 
@@ -86,15 +86,14 @@ pub async fn create_inventory_item(
         location: body.location,
         warehouse_id: body.warehouse_id,
     };
-    
+
     let command = CreateItemCommand::new(dto);
-    let item = command.execute()
+    let item = command
+        .execute()
         .map_err(|e| HandlerError::Validation(e.to_string()))?;
-    
-    repo.save(&item)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
-    
+
+    repo.save(&item).await.map_err(|_| HandlerError::Internal)?;
+
     Ok((StatusCode::CREATED, Json(ItemResponse::from(&item))))
 }
 
@@ -103,11 +102,12 @@ pub async fn get_inventory_item(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ItemResponse>, HandlerError> {
-    let item = repo.find_by_id(id)
+    let item = repo
+        .find_by_id(id)
         .await
         .map_err(|_| HandlerError::Internal)?
         .ok_or(HandlerError::NotFound)?;
-    
+
     Ok(Json(ItemResponse::from(&item)))
 }
 
@@ -117,18 +117,19 @@ pub async fn update_inventory_item(
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateItemBody>,
 ) -> Result<Json<ItemResponse>, HandlerError> {
-    let mut item = repo.find_by_id(id)
+    let mut item = repo
+        .find_by_id(id)
         .await
         .map_err(|_| HandlerError::Internal)?
         .ok_or(HandlerError::NotFound)?;
-    
+
     item.update(body.name, body.description, body.location)
         .map_err(|e| HandlerError::Validation(e.to_string()))?;
-    
+
     repo.update(&item)
         .await
         .map_err(|_| HandlerError::Internal)?;
-    
+
     Ok(Json(ItemResponse::from(&item)))
 }
 
@@ -137,10 +138,8 @@ pub async fn delete_inventory_item(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, HandlerError> {
-    repo.delete(id)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
-    
+    repo.delete(id).await.map_err(|_| HandlerError::Internal)?;
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -148,6 +147,11 @@ pub async fn delete_inventory_item(
 pub fn create_router(repo: PostgresInventoryRepository) -> Router {
     Router::new()
         .route("/", get(list_inventory).post(create_inventory_item))
-        .route("/:id", get(get_inventory_item).put(update_inventory_item).delete(delete_inventory_item))
+        .route(
+            "/:id",
+            get(get_inventory_item)
+                .put(update_inventory_item)
+                .delete(delete_inventory_item),
+        )
         .with_state(repo)
 }

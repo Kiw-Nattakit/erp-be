@@ -3,14 +3,14 @@
 pub mod entity;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue, ColumnTrait, DatabaseConnection, 
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    ActiveModelTrait, ActiveValue, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder,
 };
 use uuid::Uuid;
 
-use crate::domain::{DomainError, Warehouse, WarehouseRepository};
+use crate::domain::{Warehouse, WarehouseRepository};
 
 pub use entity::{ActiveModel, Column, Entity};
 
@@ -18,7 +18,7 @@ pub use entity::{ActiveModel, Column, Entity};
 fn model_to_domain(model: entity::Model) -> Warehouse {
     let created_at: DateTime<Utc> = DateTime::from_naive_utc_and_offset(model.created_at, Utc);
     let updated_at: DateTime<Utc> = DateTime::from_naive_utc_and_offset(model.updated_at, Utc);
-    
+
     Warehouse::restore(
         model.id,
         model.code,
@@ -27,7 +27,8 @@ fn model_to_domain(model: entity::Model) -> Warehouse {
         model.is_active,
         created_at,
         updated_at,
-    ).expect("Valid warehouse data from database")
+    )
+    .expect("Valid warehouse data from database")
 }
 
 /// Convert domain entity to active model
@@ -57,35 +58,41 @@ impl PostgresWarehouseRepository {
 
 #[async_trait]
 impl WarehouseRepository for PostgresWarehouseRepository {
-    async fn find_by_id(&self, id: Uuid) -> Result<Option<Warehouse>, crate::domain::RepositoryError> {
+    async fn find_by_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<Warehouse>, crate::domain::RepositoryError> {
         let result = Entity::find_by_id(id)
             .one(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
-        
+
         Ok(result.map(model_to_domain))
     }
-    
-    async fn find_by_code(&self, code: &str) -> Result<Option<Warehouse>, crate::domain::RepositoryError> {
+
+    async fn find_by_code(
+        &self,
+        code: &str,
+    ) -> Result<Option<Warehouse>, crate::domain::RepositoryError> {
         let result = Entity::find()
             .filter(Column::Code.eq(code.to_uppercase()))
             .one(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
-        
+
         Ok(result.map(model_to_domain))
     }
-    
+
     async fn find_all(&self) -> Result<Vec<Warehouse>, crate::domain::RepositoryError> {
         let results = Entity::find()
             .order_by_asc(Column::Code)
             .all(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
-        
+
         Ok(results.into_iter().map(model_to_domain).collect())
     }
-    
+
     async fn find_all_active(&self) -> Result<Vec<Warehouse>, crate::domain::RepositoryError> {
         let results = Entity::find()
             .filter(Column::IsActive.eq(true))
@@ -93,26 +100,28 @@ impl WarehouseRepository for PostgresWarehouseRepository {
             .all(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
-        
+
         Ok(results.into_iter().map(model_to_domain).collect())
     }
-    
+
     async fn save(&self, warehouse: &Warehouse) -> Result<(), crate::domain::RepositoryError> {
         let active_model = domain_to_active(warehouse);
-        active_model.insert(&self.db)
+        active_model
+            .insert(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
         Ok(())
     }
-    
+
     async fn update(&self, warehouse: &Warehouse) -> Result<(), crate::domain::RepositoryError> {
         let active_model = domain_to_active(warehouse);
-        active_model.update(&self.db)
+        active_model
+            .update(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
         Ok(())
     }
-    
+
     async fn delete(&self, id: Uuid) -> Result<(), crate::domain::RepositoryError> {
         // Hard delete for now - soft delete requires proper ActiveModel handling
         Entity::delete_by_id(id)
@@ -121,14 +130,14 @@ impl WarehouseRepository for PostgresWarehouseRepository {
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
         Ok(())
     }
-    
+
     async fn exists_by_code(&self, code: &str) -> Result<bool, crate::domain::RepositoryError> {
         let count = Entity::find()
             .filter(Column::Code.eq(code.to_uppercase()))
             .count(&self.db)
             .await
             .map_err(|e| crate::domain::RepositoryError::Database(e))?;
-        
+
         Ok(count > 0)
     }
 }

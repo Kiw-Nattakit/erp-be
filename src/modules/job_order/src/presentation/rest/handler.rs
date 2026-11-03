@@ -4,15 +4,14 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
-    routing::{get, post},
-    Router,
+    routing::get,
+    Json, Router,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::application::dto::{CreateJobOrderDto, JobOrderResponse};
 use crate::application::command::CreateJobOrderCommand;
+use crate::application::dto::{CreateJobOrderDto, JobOrderResponse};
 use crate::infrastructure::PostgresJobOrderRepository;
 
 pub type AppState = PostgresJobOrderRepository;
@@ -50,7 +49,8 @@ pub struct CreateOrderBody {
 pub async fn list_job_orders(
     State(repo): State<AppState>,
 ) -> Result<Json<Vec<JobOrderResponse>>, HandlerError> {
-    let orders = repo.list()
+    let orders = repo
+        .list()
         .await
         .map_err(|_| HandlerError::Internal)?
         .iter()
@@ -71,7 +71,8 @@ pub async fn create_job_order(
     };
 
     let command = CreateJobOrderCommand::new(dto);
-    let order = command.execute()
+    let order = command
+        .execute()
         .map_err(|e| HandlerError::Validation(e.to_string()))?;
 
     repo.save(&order)
@@ -86,7 +87,8 @@ pub async fn get_job_order(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobOrderResponse>, HandlerError> {
-    let order = repo.find_by_id(id)
+    let order = repo
+        .find_by_id(id)
         .await
         .map_err(|_| HandlerError::Internal)?
         .ok_or(HandlerError::NotFound)?;
@@ -99,9 +101,7 @@ pub async fn delete_job_order(
     State(repo): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, HandlerError> {
-    repo.delete(id)
-        .await
-        .map_err(|_| HandlerError::Internal)?;
+    repo.delete(id).await.map_err(|_| HandlerError::Internal)?;
 
     Ok(StatusCode::NO_CONTENT)
 }

@@ -39,7 +39,11 @@ impl MigrationTrait for Migration {
                             .string()
                             .not_null(),
                     )
-                    .col(ColumnDef::new(PurchaseRequisition::Department).string_len(100).null())
+                    .col(
+                        ColumnDef::new(PurchaseRequisition::Department)
+                            .string_len(100)
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(PurchaseRequisition::Status)
                             .string_len(50)
@@ -52,8 +56,16 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(Expr::current_timestamp()),
                     )
-                    .col(ColumnDef::new(PurchaseRequisition::ApprovedAt).timestamp().null())
-                    .col(ColumnDef::new(PurchaseRequisition::ApprovedBy).string_len(100).null())
+                    .col(
+                        ColumnDef::new(PurchaseRequisition::ApprovedAt)
+                            .timestamp()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(PurchaseRequisition::ApprovedBy)
+                            .string_len(100)
+                            .null(),
+                    )
                     .col(ColumnDef::new(PurchaseRequisition::Notes).text().null())
                     .col(
                         ColumnDef::new(PurchaseRequisition::CreatedAt)
@@ -70,7 +82,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // PR Line Items table
         manager
             .create_table(
@@ -83,21 +95,9 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(
-                        ColumnDef::new(PrLineItem::PrId)
-                            .uuid()
-                            .not_null(),
-                    )
-                    .col(
-                        ColumnDef::new(PrLineItem::SkuId)
-                            .uuid()
-                            .not_null(),
-                    )
-                    .col(
-                        ColumnDef::new(PrLineItem::WarehouseId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(PrLineItem::PrId).uuid().not_null())
+                    .col(ColumnDef::new(PrLineItem::SkuId).uuid().not_null())
+                    .col(ColumnDef::new(PrLineItem::WarehouseId).uuid().not_null())
                     .col(
                         ColumnDef::new(PrLineItem::RequestedQuantity)
                             .decimal()
@@ -119,7 +119,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Foreign key for PR Line Items
         manager
             .create_foreign_key(
@@ -131,7 +131,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Purchase Orders table
         manager
             .create_table(
@@ -152,25 +152,29 @@ impl MigrationTrait for Migration {
                     )
                     .col(ColumnDef::new(PurchaseOrder::PrId).uuid().null())
                     .col(ColumnDef::new(PurchaseOrder::SupplierId).uuid().null())
-                    .col(ColumnDef::new(PurchaseOrder::SupplierName).string().not_null())
-                    .col(ColumnDef::new(PurchaseOrder::SupplierContact).string().null())
                     .col(
-                        ColumnDef::new(PurchaseOrder::WarehouseId)
-                            .uuid()
+                        ColumnDef::new(PurchaseOrder::SupplierName)
+                            .string()
                             .not_null(),
                     )
+                    .col(
+                        ColumnDef::new(PurchaseOrder::SupplierContact)
+                            .string()
+                            .null(),
+                    )
+                    .col(ColumnDef::new(PurchaseOrder::WarehouseId).uuid().not_null())
                     .col(
                         ColumnDef::new(PurchaseOrder::Status)
                             .string_len(50)
                             .not_null()
                             .default("DRAFT".to_owned()),
                     )
+                    .col(ColumnDef::new(PurchaseOrder::OrderDate).date().not_null())
                     .col(
-                        ColumnDef::new(PurchaseOrder::OrderDate)
+                        ColumnDef::new(PurchaseOrder::ExpectedDeliveryDate)
                             .date()
-                            .not_null(),
+                            .null(),
                     )
-                    .col(ColumnDef::new(PurchaseOrder::ExpectedDeliveryDate).date().null())
                     .col(ColumnDef::new(PurchaseOrder::ReceivedAt).timestamp().null())
                     .col(
                         ColumnDef::new(PurchaseOrder::TotalAmount)
@@ -194,7 +198,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // PO Line Items table
         manager
             .create_table(
@@ -207,16 +211,8 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(
-                        ColumnDef::new(PoLineItem::PoId)
-                            .uuid()
-                            .not_null(),
-                    )
-                    .col(
-                        ColumnDef::new(PoLineItem::SkuId)
-                            .uuid()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(PoLineItem::PoId).uuid().not_null())
+                    .col(ColumnDef::new(PoLineItem::SkuId).uuid().not_null())
                     .col(
                         ColumnDef::new(PoLineItem::OrderedQuantity)
                             .decimal()
@@ -249,7 +245,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Foreign key for PO Line Items
         manager
             .create_foreign_key(

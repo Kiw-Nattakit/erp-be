@@ -1,7 +1,6 @@
 //! SeaORM Entity for data_centers table
 
 use sea_orm::entity::prelude::*;
-use chrono::DateTime;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "data_centers")]

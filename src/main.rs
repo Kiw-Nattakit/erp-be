@@ -7,23 +7,22 @@
 //! - CORS Configuration for frontend access
 //! - Swagger UI at /api-docs
 
-mod config;
 mod auth;
+mod config;
 mod orchestrator;
 mod users;
 
 use axum::{
-    Router,
     extract::{Extension, State},
+    http::{header::HeaderValue, HeaderName, Method, StatusCode},
     middleware,
-    routing::{get, post},
-    http::{StatusCode, header::HeaderValue, Method, HeaderName},
     response::IntoResponse,
-    Json,
+    routing::{get, post},
+    Json, Router,
 };
 use sea_orm::Database;
 use std::net::SocketAddr;
-use tower_http::cors::{CorsLayer, AllowOrigin, AllowMethods, AllowHeaders};
+use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -41,16 +40,12 @@ use job_order::presentation::create_router as job_order_router;
 use data_center::infrastructure::PostgresDataCenterRepository;
 use data_center::presentation::create_router as data_center_router;
 
+use hrm::application::{ApprovalService, LeaveService};
 use hrm::infrastructure::{
-    PostgresEmployeeRepository,
-    PostgresLeaveTypeRepository,
-    PostgresLeaveBalanceRepository,
-    PostgresLeaveRequestRepository,
-    PostgresLeaveApprovalRepository,
-    PostgresApprovalChainRepository,
+    PostgresApprovalChainRepository, PostgresEmployeeRepository, PostgresLeaveApprovalRepository,
+    PostgresLeaveBalanceRepository, PostgresLeaveRequestRepository, PostgresLeaveTypeRepository,
     PostgresNotificationRepository,
 };
-use hrm::application::{ApprovalService, LeaveService};
 use hrm::presentation::create_router as hrm_router;
 
 // New modules
@@ -74,12 +69,11 @@ use transfer::infrastructure::PostgresTransferRepository;
 use transfer::presentation::create_router as transfer_router;
 use transfer::TransferService;
 
-use orchestrator::AppState as ReportState;
-use orchestrator::create_router as report_router;
 use auth::{
-    create_token_with_employee, require_auth, require_module, AuthState as AuthMidState,
-    AuthUser,
+    create_token_with_employee, require_auth, require_module, AuthState as AuthMidState, AuthUser,
 };
+use orchestrator::create_router as report_router;
+use orchestrator::AppState as ReportState;
 
 #[derive(serde::Deserialize)]
 struct LoginRequest {
@@ -127,9 +121,9 @@ struct ApiInfo {
 async fn main() -> anyhow::Result<()> {
     // Load .env file if exists
     dotenvy::dotenv().ok();
-    
+
     let config = Config::default();
-    
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -137,7 +131,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
-    
+
     info!("Starting Central API...");
     info!("Database: {}", config.database.url);
 
@@ -145,24 +139,24 @@ async fn main() -> anyhow::Result<()> {
     // never silently run on the old `dev_secret_key` fallback.
     validate_jwt_secret(&config.jwt.secret)?;
     info!("JWT secret loaded ({} chars)", config.jwt.secret.len());
-    
+
     let db = Database::connect(&config.database.url)
         .await
         .expect("Failed to connect to database");
-    
+
     info!("Database connected");
-    
+
     Migrator::up(&db, None)
         .await
         .expect("Failed to run migrations");
     info!("Migrations completed");
-    
+
     // Existing repositories
     let inventory_repo = PostgresInventoryRepository::new(db.clone());
     let job_order_repo = PostgresJobOrderRepository::new(db.clone());
     let data_center_repo = PostgresDataCenterRepository::new(db.clone());
     let hrm_employee_repo = PostgresEmployeeRepository::new(db.clone());
-    
+
     // HR Leave Management repositories
     let leave_type_repo = std::sync::Arc::new(PostgresLeaveTypeRepository::new(db.clone()));
     let leave_balance_repo = std::sync::Arc::new(PostgresLeaveBalanceRepository::new(db.clone()));
@@ -170,7 +164,7 @@ async fn main() -> anyhow::Result<()> {
     let leave_approval_repo = std::sync::Arc::new(PostgresLeaveApprovalRepository::new(db.clone()));
     let approval_chain_repo = std::sync::Arc::new(PostgresApprovalChainRepository::new(db.clone()));
     let notification_repo = std::sync::Arc::new(PostgresNotificationRepository::new(db.clone()));
-    
+
     // Create ApprovalService for Leave Management
     let approval_service = std::sync::Arc::new(ApprovalService::new(
         db.clone(),
@@ -180,7 +174,6 @@ async fn main() -> anyhow::Result<()> {
         leave_approval_repo.clone(),
         notification_repo.clone(),
         std::sync::Arc::new(hrm_employee_repo.clone()),
-        approval_chain_repo.clone(),
     ));
 
     // Leave management use cases (leave types, balances, requests, notifications)
@@ -194,14 +187,14 @@ async fn main() -> anyhow::Result<()> {
         notification_repo.clone(),
         std::sync::Arc::new(hrm_employee_repo.clone()),
     ));
-    
+
     // New repositories
     let warehouse_repo = std::sync::Arc::new(PostgresWarehouseRepository::new(db.clone()));
     let sku_repo = std::sync::Arc::new(PostgresSkuRepository::new(db.clone()));
     let supplier_repo = std::sync::Arc::new(PostgresSupplierRepository::new(db.clone()));
     let purchase_repo = std::sync::Arc::new(PostgresPurchaseRepository::new(db.clone()));
     let transfer_repo = std::sync::Arc::new(PostgresTransferRepository::new(db.clone()));
-    
+
     // Create services
     let warehouse_service = std::sync::Arc::new(WarehouseService::new(warehouse_repo.clone()));
     let sku_service = std::sync::Arc::new(SkuService::new(sku_repo.clone()));
@@ -211,7 +204,7 @@ async fn main() -> anyhow::Result<()> {
         db.clone(),
     ));
     let transfer_service = std::sync::Arc::new(TransferService::new(transfer_repo.clone()));
-    
+
     // Routes
     let inventory_routes = inventory_router(inventory_repo.clone());
     let job_order_routes = job_order_router(job_order_repo.clone());
@@ -222,7 +215,7 @@ async fn main() -> anyhow::Result<()> {
         leave_service,
         std::sync::Arc::new(hrm_employee_repo.clone()),
     );
-    
+
     // New routes
     let warehouse_routes = warehouse_router(warehouse_service);
     let sku_routes = sku_router(sku_service);
@@ -230,7 +223,7 @@ async fn main() -> anyhow::Result<()> {
     let purchase_routes = purchase_router(purchase_service);
     let transfer_routes = transfer_router(transfer_service);
     let inventory_v1_routes = inventory_v1_router(db.clone());
-    
+
     let report_state = ReportState {
         inventory_repo,
         job_order_repo,
@@ -238,43 +231,53 @@ async fn main() -> anyhow::Result<()> {
         hrm_repo: hrm_employee_repo.clone(),
     };
     let report_routes = report_router(report_state);
-    
+
     // Build CORS layer from config
-    let cors_origins: Vec<&str> = config.cors.allowed_origins.iter().map(|s| s.as_str()).collect();
-    let cors_methods: Vec<&str> = config.cors.allowed_methods.iter().map(|s| s.as_str()).collect();
-    let cors_headers: Vec<&str> = config.cors.allowed_headers.iter().map(|s| s.as_str()).collect();
-    
+    let cors_origins: Vec<&str> = config
+        .cors
+        .allowed_origins
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+    let cors_methods: Vec<&str> = config
+        .cors
+        .allowed_methods
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+    let cors_headers: Vec<&str> = config
+        .cors
+        .allowed_headers
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+
     let allow_origin: AllowOrigin = if cors_origins.iter().any(|o| *o == "*") {
         tower_http::cors::AllowOrigin::any()
     } else {
-        let origin_values: Vec<HeaderValue> = cors_origins
-            .iter()
-            .map(|o| o.parse().unwrap())
-            .collect();
+        let origin_values: Vec<HeaderValue> =
+            cors_origins.iter().map(|o| o.parse().unwrap()).collect();
         tower_http::cors::AllowOrigin::list(origin_values)
     };
-    
-    let method_values: Vec<Method> = cors_methods
-        .iter()
-        .map(|m| m.parse().unwrap())
-        .collect();
+
+    let method_values: Vec<Method> = cors_methods.iter().map(|m| m.parse().unwrap()).collect();
     let allow_methods: AllowMethods = AllowMethods::list(method_values);
-    
-    let header_values: Vec<HeaderName> = cors_headers
-        .iter()
-        .map(|h| h.parse().unwrap())
-        .collect();
+
+    let header_values: Vec<HeaderName> = cors_headers.iter().map(|h| h.parse().unwrap()).collect();
     let allow_headers: AllowHeaders = AllowHeaders::list(header_values);
-    
+
     let cors_layer = CorsLayer::new()
         .allow_origin(allow_origin)
         .allow_methods(allow_methods)
         .allow_headers(allow_headers)
         .allow_credentials(config.cors.allow_credentials)
         .max_age(std::time::Duration::from_secs(config.cors.max_age_secs));
-    
-    info!("CORS configured with {} allowed origins", cors_origins.len());
-    
+
+    info!(
+        "CORS configured with {} allowed origins",
+        cors_origins.len()
+    );
+
     // --- Authentication: public vs protected ---------------------------------
     let login_state = LoginState {
         db: db.clone(),
@@ -314,14 +317,24 @@ async fn main() -> anyhow::Result<()> {
         .merge(protected_routes)
         .layer(TraceLayer::new_for_http())
         .layer(cors_layer);
-    
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.server.port));
+
+    // เคารพ SERVER_HOST ที่ตั้งใน env (เดิม hard-code 0.0.0.0 ทำให้ตั้งค่าไม่ได้)
+    let host: std::net::IpAddr = config
+        .server
+        .host
+        .parse()
+        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let addr = SocketAddr::new(host, config.server.port);
+    info!("Listening on http://{addr}");
     info!("Server listening on {}", addr);
-    info!("Swagger: http://localhost:{}/swagger-ui/", config.server.port);
-    
+    info!(
+        "Swagger: http://localhost:{}/swagger-ui/",
+        config.server.port
+    );
+
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
-    
+
     Ok(())
 }
 
@@ -376,25 +389,31 @@ fn validate_jwt_secret(secret: &str) -> anyhow::Result<()> {
 }
 
 async fn health() -> impl IntoResponse {
-    (StatusCode::OK, Json(serde_json::json!({"status": "healthy"})))
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"status": "healthy"})),
+    )
 }
 
 async fn api_info() -> impl IntoResponse {
-    (StatusCode::OK, Json(ApiInfo {
-        status: "running".to_string(),
-        service: "Central API".to_string(),
-        modules: vec![
-            "inventory".to_string(), 
-            "job_order".to_string(), 
-            "data_center".to_string(), 
-            "hrm".to_string(),
-            "warehouse".to_string(),
-            "sku".to_string(),
-            "supplier".to_string(),
-            "purchase".to_string(),
-        ],
-        version: "1.0.0".to_string(),
-    }))
+    (
+        StatusCode::OK,
+        Json(ApiInfo {
+            status: "running".to_string(),
+            service: "Central API".to_string(),
+            modules: vec![
+                "inventory".to_string(),
+                "job_order".to_string(),
+                "data_center".to_string(),
+                "hrm".to_string(),
+                "warehouse".to_string(),
+                "sku".to_string(),
+                "supplier".to_string(),
+                "purchase".to_string(),
+            ],
+            version: "1.0.0".to_string(),
+        }),
+    )
 }
 
 async fn login(
@@ -439,7 +458,10 @@ async fn login(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if let Err(error) = users::touch_last_login(&state.db, &user).await {
-        tracing::warn!("Could not update last_login_at for '{}': {error}", user.username);
+        tracing::warn!(
+            "Could not update last_login_at for '{}': {error}",
+            user.username
+        );
     }
 
     Ok(Json(LoginResponse {

@@ -3,12 +3,9 @@
 pub mod db;
 pub mod repository;
 
-pub use repository::PostgresEmployeeRepository;
 pub use db::repository::{
-    PostgresLeaveTypeRepository,
-    PostgresLeaveBalanceRepository,
-    PostgresLeaveRequestRepository,
-    PostgresLeaveApprovalRepository,
-    PostgresApprovalChainRepository,
+    PostgresApprovalChainRepository, PostgresLeaveApprovalRepository,
+    PostgresLeaveBalanceRepository, PostgresLeaveRequestRepository, PostgresLeaveTypeRepository,
     PostgresNotificationRepository,
 };
+pub use repository::PostgresEmployeeRepository;

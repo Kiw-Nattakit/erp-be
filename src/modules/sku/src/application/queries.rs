@@ -1,6 +1,6 @@
 //! SKU Queries (Input DTOs for read operations)
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 /// Query to get a single SKU by ID

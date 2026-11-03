@@ -1,5 +1,5 @@
 //! Create leave management tables
-//! 
+//!
 //! This migration creates:
 //! - leave_types: Types of leave (sick, personal, vacation, etc.)
 //! - leave_balances: Employee leave quotas per year
@@ -25,18 +25,64 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(ColumnDef::new(LeaveType::Code).string().not_null().unique_key())
+                    .col(
+                        ColumnDef::new(LeaveType::Code)
+                            .string()
+                            .not_null()
+                            .unique_key(),
+                    )
                     .col(ColumnDef::new(LeaveType::Name).string().not_null())
                     .col(ColumnDef::new(LeaveType::Description).text().null())
-                    .col(ColumnDef::new(LeaveType::DefaultDays).integer().not_null().default(0))
-                    .col(ColumnDef::new(LeaveType::IsPaid).boolean().not_null().default(true))
-                    .col(ColumnDef::new(LeaveType::IsActive).boolean().not_null().default(true))
-                    .col(ColumnDef::new(LeaveType::RequiresApproval).boolean().not_null().default(true))
-                    .col(ColumnDef::new(LeaveType::MinDaysNotice).integer().default(1))
-                    .col(ColumnDef::new(LeaveType::MaxConsecutiveDays).integer().null())
-                    .col(ColumnDef::new(LeaveType::CarryForward).boolean().default(false))
-                    .col(ColumnDef::new(LeaveType::MaxCarryForwardDays).integer().null())
-                    .col(ColumnDef::new(LeaveType::ApprovalLevels).integer().not_null().default(1))
+                    .col(
+                        ColumnDef::new(LeaveType::DefaultDays)
+                            .integer()
+                            .not_null()
+                            .default(0),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::IsPaid)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::IsActive)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::RequiresApproval)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::MinDaysNotice)
+                            .integer()
+                            .default(1),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::MaxConsecutiveDays)
+                            .integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::CarryForward)
+                            .boolean()
+                            .default(false),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::MaxCarryForwardDays)
+                            .integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveType::ApprovalLevels)
+                            .integer()
+                            .not_null()
+                            .default(1),
+                    )
                     .col(
                         ColumnDef::new(LeaveType::CreatedAt)
                             .timestamp()
@@ -52,7 +98,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for leave_types
         manager
             .create_index(
@@ -63,7 +109,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -73,7 +119,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create leave_balances table
         manager
             .create_table(
@@ -111,7 +157,12 @@ impl MigrationTrait for Migration {
                             .decimal()
                             .default(0),
                     )
-                    .col(ColumnDef::new(LeaveBalance::Version).integer().not_null().default(1))
+                    .col(
+                        ColumnDef::new(LeaveBalance::Version)
+                            .integer()
+                            .not_null()
+                            .default(1),
+                    )
                     .col(
                         ColumnDef::new(LeaveBalance::CreatedAt)
                             .timestamp()
@@ -141,7 +192,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create unique index for employee, leave_type, year
         manager
             .create_index(
@@ -155,7 +206,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for leave_balances
         manager
             .create_index(
@@ -167,7 +218,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -177,7 +228,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create leave_requests table
         manager
             .create_table(
@@ -202,8 +253,16 @@ impl MigrationTrait for Migration {
                             .default("PENDING"),
                     )
                     .col(ColumnDef::new(LeaveRequest::RejectionReason).text().null())
-                    .col(ColumnDef::new(LeaveRequest::ContactPhone).string_len(20).null())
-                    .col(ColumnDef::new(LeaveRequest::ContactEmail).string_len(255).null())
+                    .col(
+                        ColumnDef::new(LeaveRequest::ContactPhone)
+                            .string_len(20)
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveRequest::ContactEmail)
+                            .string_len(255)
+                            .null(),
+                    )
                     .col(ColumnDef::new(LeaveRequest::AssignedPersonId).uuid().null())
                     .col(
                         ColumnDef::new(LeaveRequest::SubmittedAt)
@@ -213,7 +272,12 @@ impl MigrationTrait for Migration {
                     )
                     .col(ColumnDef::new(LeaveRequest::ProcessedAt).timestamp().null())
                     .col(ColumnDef::new(LeaveRequest::ProcessedBy).uuid().null())
-                    .col(ColumnDef::new(LeaveRequest::Version).integer().not_null().default(1))
+                    .col(
+                        ColumnDef::new(LeaveRequest::Version)
+                            .integer()
+                            .not_null()
+                            .default(1),
+                    )
                     .col(
                         ColumnDef::new(LeaveRequest::CreatedAt)
                             .timestamp()
@@ -257,7 +321,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for leave_requests
         manager
             .create_index(
@@ -268,7 +332,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -278,7 +342,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -289,7 +353,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -299,7 +363,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create leave_approvals table
         manager
             .create_table(
@@ -311,8 +375,17 @@ impl MigrationTrait for Migration {
                             .primary_key()
                             .default(Expr::cust("gen_random_uuid()")),
                     )
-                    .col(ColumnDef::new(LeaveApproval::LeaveRequestId).uuid().not_null())
-                    .col(ColumnDef::new(LeaveApproval::Level).integer().not_null().default(1))
+                    .col(
+                        ColumnDef::new(LeaveApproval::LeaveRequestId)
+                            .uuid()
+                            .not_null(),
+                    )
+                    .col(
+                        ColumnDef::new(LeaveApproval::Level)
+                            .integer()
+                            .not_null()
+                            .default(1),
+                    )
                     .col(ColumnDef::new(LeaveApproval::ApproverId).uuid().not_null())
                     .col(
                         ColumnDef::new(LeaveApproval::Status)
@@ -351,7 +424,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Create indexes for leave_approvals
         manager
             .create_index(
@@ -362,7 +435,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -372,7 +445,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         manager
             .create_index(
                 Index::create()
@@ -382,7 +455,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
-        
+
         // Note: Default leave types can be inserted via SQL script after migration
         // Example SQL:
         // INSERT INTO leave_types (code, name, description, default_days, is_paid, approval_levels, is_active) VALUES
@@ -392,7 +465,7 @@ impl MigrationTrait for Migration {
         // ('MATERNITY', 'ลาคลอด', 'การลาคลอดบุตร', 90, true, 2, true),
         // ('PATERNITY', 'ลาบุพกาล', 'การลาบุพกาล', 15, true, 1, true),
         // ('STUDY', 'ลาศึกษา', 'การลาศึกษา/อบรม', 5, false, 1, true);
-        
+
         Ok(())
     }
 
@@ -401,19 +474,19 @@ impl MigrationTrait for Migration {
         manager
             .drop_table(Table::drop().table(LeaveApproval::Table).to_owned())
             .await?;
-        
+
         manager
             .drop_table(Table::drop().table(LeaveRequest::Table).to_owned())
             .await?;
-        
+
         manager
             .drop_table(Table::drop().table(LeaveBalance::Table).to_owned())
             .await?;
-        
+
         manager
             .drop_table(Table::drop().table(LeaveType::Table).to_owned())
             .await?;
-        
+
         Ok(())
     }
 }

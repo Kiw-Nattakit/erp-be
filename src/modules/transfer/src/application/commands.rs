@@ -23,17 +23,20 @@ impl CreateTransferCommand {
         if self.from_warehouse_id == self.to_warehouse_id {
             return Err("Source and destination warehouse must be different".to_string());
         }
-        
+
         if self.items.is_empty() {
             return Err("Transfer must have at least one item".to_string());
         }
-        
+
         for item in &self.items {
             if item.quantity <= 0.0 {
-                return Err(format!("Quantity must be positive for SKU: {}", item.sku_id));
+                return Err(format!(
+                    "Quantity must be positive for SKU: {}",
+                    item.sku_id
+                ));
             }
         }
-        
+
         Ok(())
     }
 }

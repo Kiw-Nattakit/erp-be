@@ -24,11 +24,7 @@ impl MigrationTrait for Migration {
                     )
                     .col(ColumnDef::new(DataCenter::Name).string().not_null())
                     .col(ColumnDef::new(DataCenter::Location).string().not_null())
-                    .col(
-                        ColumnDef::new(DataCenter::Capacity)
-                            .integer()
-                            .not_null(),
-                    )
+                    .col(ColumnDef::new(DataCenter::Capacity).integer().not_null())
                     .col(
                         ColumnDef::new(DataCenter::CurrentUsage)
                             .integer()

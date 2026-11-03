@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use sea_orm::prelude::Decimal;
 
-use crate::infrastructure::db::stock::{levels, transactions, skus, warehouses};
+use crate::infrastructure::db::stock::{levels, skus, transactions, warehouses};
 
 // ============================================================================
 // DTOs (field names match the TypeScript contracts in inventoryService.ts)
@@ -160,7 +160,13 @@ fn next_transaction_number(prefix: &str) -> String {
 
 async fn lookups<C: ConnectionTrait>(
     db: &C,
-) -> Result<(HashMap<Uuid, (String, String)>, HashMap<Uuid, (String, String)>), StockError> {
+) -> Result<
+    (
+        HashMap<Uuid, (String, String)>,
+        HashMap<Uuid, (String, String)>,
+    ),
+    StockError,
+> {
     let sku_rows = skus::Entity::find().all(db).await?;
     let warehouse_rows = warehouses::Entity::find().all(db).await?;
 
@@ -224,9 +230,17 @@ async fn lookup_scope<C: ConnectionTrait>(
     db: &C,
     sku_id: &Uuid,
     warehouse_id: &Uuid,
-) -> Result<(HashMap<Uuid, (String, String)>, HashMap<Uuid, (String, String)>), StockError> {
+) -> Result<
+    (
+        HashMap<Uuid, (String, String)>,
+        HashMap<Uuid, (String, String)>,
+    ),
+    StockError,
+> {
     let sku = skus::Entity::find_by_id(*sku_id).one(db).await?;
-    let warehouse = warehouses::Entity::find_by_id(*warehouse_id).one(db).await?;
+    let warehouse = warehouses::Entity::find_by_id(*warehouse_id)
+        .one(db)
+        .await?;
 
     let mut sku_map = HashMap::new();
     if let Some(s) = sku {
@@ -673,7 +687,10 @@ pub async fn transfer(
             quantity: Set(-quantity),
             reference_type: Set(Some("WAREHOUSE_TRANSFER".to_string())),
             reference_id: Set(Some(out_transaction_id)),
-            reference_number: Set(Some(format!("{} -> {}", request.from_warehouse_id, request.to_warehouse_id))),
+            reference_number: Set(Some(format!(
+                "{} -> {}",
+                request.from_warehouse_id, request.to_warehouse_id
+            ))),
             notes: Set(notes.clone()),
             created_by: Set(created_by.clone()),
             idempotency_key: Set(idempotency_key.clone()),
@@ -690,7 +707,10 @@ pub async fn transfer(
             quantity: Set(quantity),
             reference_type: Set(Some("WAREHOUSE_TRANSFER".to_string())),
             reference_id: Set(Some(out_transaction_id)),
-            reference_number: Set(Some(format!("{} -> {}", request.from_warehouse_id, request.to_warehouse_id))),
+            reference_number: Set(Some(format!(
+                "{} -> {}",
+                request.from_warehouse_id, request.to_warehouse_id
+            ))),
             notes: Set(notes),
             created_by: Set(created_by.clone()),
             idempotency_key: Set(None),

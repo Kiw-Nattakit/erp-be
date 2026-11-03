@@ -130,10 +130,7 @@ impl Notification {
             recipient_id,
             NotificationType::LeaveRejected,
             "คำขอลาถูกปฏิเสธ".to_string(),
-            format!(
-                "คำขอลา{} ของคุณถูกปฏิเสธ: {}",
-                leave_type_name, reason
-            ),
+            format!("คำขอลา{} ของคุณถูกปฏิเสธ: {}", leave_type_name, reason),
             Some(approver_id),
             Some("LEAVE_REQUEST".to_string()),
             Some(request_id),
@@ -251,7 +248,10 @@ mod tests {
         .unwrap();
 
         assert!(!notification.is_read);
-        assert_eq!(notification.notification_type, NotificationType::LeaveRequestSubmitted);
+        assert_eq!(
+            notification.notification_type,
+            NotificationType::LeaveRequestSubmitted
+        );
     }
 
     #[test]
@@ -284,7 +284,10 @@ mod tests {
             "2024-01-17",
         );
 
-        assert_eq!(notification.notification_type, NotificationType::LeaveApproved);
+        assert_eq!(
+            notification.notification_type,
+            NotificationType::LeaveApproved
+        );
         assert!(notification.title.contains("อนุมัติ"));
     }
 
@@ -298,7 +301,10 @@ mod tests {
             "ไม่มีเหตุผลที่เพียงพอ",
         );
 
-        assert_eq!(notification.notification_type, NotificationType::LeaveRejected);
+        assert_eq!(
+            notification.notification_type,
+            NotificationType::LeaveRejected
+        );
         assert!(notification.message.contains("ไม่มีเหตุผลที่เพียงพอ"));
     }
 
@@ -314,7 +320,10 @@ mod tests {
             "2024-01-16",
         );
 
-        assert_eq!(notification.notification_type, NotificationType::ApprovalRequired);
+        assert_eq!(
+            notification.notification_type,
+            NotificationType::ApprovalRequired
+        );
         assert!(notification.message.contains("สมชาย"));
     }
 

@@ -49,7 +49,7 @@ impl PaginatedWarehouseResponse {
         } else {
             0
         };
-        
+
         Self {
             data: data.into_iter().map(WarehouseResponse::from).collect(),
             total,

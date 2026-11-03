@@ -18,11 +18,7 @@ pub struct DataCenter {
 }
 
 impl DataCenter {
-    pub fn new(
-        name: String,
-        location: String,
-        capacity: i32,
-    ) -> Result<Self, DomainError> {
+    pub fn new(name: String, location: String, capacity: i32) -> Result<Self, DomainError> {
         if name.trim().is_empty() {
             return Err(DomainError::InvalidName);
         }
@@ -42,7 +38,9 @@ impl DataCenter {
     }
 
     pub fn usage_percentage(&self) -> f64 {
-        if self.capacity == 0 { return 0.0; }
+        if self.capacity == 0 {
+            return 0.0;
+        }
         (self.current_usage as f64 / self.capacity as f64) * 100.0
     }
 

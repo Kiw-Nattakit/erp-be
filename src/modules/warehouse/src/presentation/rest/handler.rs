@@ -12,10 +12,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::{
-    CreateWarehouseCommand, CreateWarehouseResponse, 
-    DeleteWarehouseResponse, ListWarehousesQuery, 
-    UpdateWarehouseCommand, UpdateWarehouseResponse, 
-    WarehouseService,
+    CreateWarehouseCommand, ListWarehousesQuery, UpdateWarehouseCommand, WarehouseService,
 };
 use crate::domain::DomainError;
 
@@ -35,7 +32,7 @@ struct ErrorResponse {
 /// Create the warehouse router
 pub fn create_router(service: Arc<WarehouseService>) -> Router {
     let state = AppState { service };
-    
+
     Router::new()
         .route("/", get(list_warehouses))
         .route("/", post(create_warehouse))
@@ -107,33 +104,23 @@ impl IntoResponse for AppError {
                 "DUPLICATE_WAREHOUSE_CODE",
                 format!("Warehouse code already exists: {}", code),
             ),
-            DomainError::InvalidWarehouseCode(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_WAREHOUSE_CODE",
-                msg,
-            ),
-            DomainError::InvalidWarehouseName(msg) => (
-                StatusCode::BAD_REQUEST,
-                "INVALID_WAREHOUSE_NAME",
-                msg,
-            ),
-            DomainError::Validation(msg) => (
-                StatusCode::BAD_REQUEST,
-                "VALIDATION_ERROR",
-                msg,
-            ),
-            DomainError::CannotDeactivateWithInventory(msg) => (
-                StatusCode::CONFLICT,
-                "CANNOT_DEACTIVATE",
-                msg,
-            ),
+            DomainError::InvalidWarehouseCode(msg) => {
+                (StatusCode::BAD_REQUEST, "INVALID_WAREHOUSE_CODE", msg)
+            }
+            DomainError::InvalidWarehouseName(msg) => {
+                (StatusCode::BAD_REQUEST, "INVALID_WAREHOUSE_NAME", msg)
+            }
+            DomainError::Validation(msg) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", msg),
+            DomainError::CannotDeactivateWithInventory(msg) => {
+                (StatusCode::CONFLICT, "CANNOT_DEACTIVATE", msg)
+            }
         };
-        
+
         let body = Json(ErrorResponse {
             error: message,
             code: code.to_string(),
         });
-        
+
         (status, body).into_response()
     }
 }
@@ -146,6 +133,9 @@ impl From<DomainError> for AppError {
 
 impl From<crate::domain::RepositoryError> for AppError {
     fn from(err: crate::domain::RepositoryError) -> Self {
-        AppError(DomainError::Validation(format!("Database error: {:?}", err)))
+        AppError(DomainError::Validation(format!(
+            "Database error: {:?}",
+            err
+        )))
     }
 }
