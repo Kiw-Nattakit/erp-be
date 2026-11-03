@@ -386,12 +386,14 @@ dependencies = [
  "config",
  "data_center",
  "dotenvy",
+ "hex",
  "hrm",
  "inventory",
  "job_order",
  "jsonwebtoken",
  "migration",
  "purchase",
+ "ring",
  "sea-orm",
  "serde",
  "serde_json",
@@ -403,6 +405,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "transfer",
  "uuid",
  "warehouse",
 ]
@@ -500,6 +503,9 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 name = "common"
 version = "0.1.0"
 dependencies = [
+ "hex",
+ "ring",
+ "subtle",
  "thiserror 1.0.69",
  "uuid",
 ]
@@ -1148,6 +1154,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "common",
  "rust_decimal",
  "rust_decimal_macros",
  "sea-orm",
@@ -2092,7 +2099,9 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "inventory",
  "rand 0.8.7",
+ "rust_decimal",
  "sea-orm",
  "serde",
  "serde_json",

@@ -6,3 +6,8 @@ edition = "2021"
 [dependencies]
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "1"
+# Password hashing (PBKDF2-HMAC-SHA256) - same ring version jsonwebtoken uses
+ring = "0.17"
+hex = "0.4"
+# constant-time comparison for password verification
+subtle = "2"

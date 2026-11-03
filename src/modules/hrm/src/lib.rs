@@ -20,7 +20,7 @@ pub use domain::{
     LeaveStatus, ApprovalStatus, NotificationType,
 };
 pub use application::{
-    ApprovalService,
+    ApprovalService, LeaveService,
     dto::*,
     command::CreateEmployeeCommand,
 };

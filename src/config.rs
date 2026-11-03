@@ -93,7 +93,7 @@ impl Default for Config {
                     .map(|s| s.trim().to_string())
                     .collect(),
                 allowed_headers: std::env::var("CORS_ALLOWED_HEADERS")
-                    .unwrap_or_else(|_| "Content-Type,Authorization,X-Requested-With,X-Idempotency-Key".to_string())
+                    .unwrap_or_else(|_| "Content-Type,Authorization,X-Requested-With,X-Idempotency-Key,X-Employee-Id,X-Request-Time".to_string())
                     .split(',')
                     .map(|s| s.trim().to_string())
                     .collect(),

@@ -109,7 +109,9 @@ pub async fn delete_job_order(
 /// Create router
 pub fn create_router(repo: PostgresJobOrderRepository) -> Router {
     Router::new()
+        // Accept both `/api/modules/job-orders` and `/api/modules/job-orders/`
+        .route("", get(list_job_orders).post(create_job_order))
         .route("/", get(list_job_orders).post(create_job_order))
-        .route("/{id}", get(get_job_order).delete(delete_job_order))
+        .route("/:id", get(get_job_order).delete(delete_job_order))
         .with_state(repo)
 }

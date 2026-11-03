@@ -10,6 +10,11 @@ path = "lib.rs"
 name = "central-api"
 path = "main.rs"
 
+# Password-hash helper: cargo run --bin hash-password -- 'MyPassword'
+[[bin]]
+name = "hash-password"
+path = "bin/hash_password.rs"
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 axum = "0.7"
@@ -29,6 +34,9 @@ dotenvy = "0.15"
 
 # JWT Auth
 jsonwebtoken = "9"
+# Password hashing (PBKDF2-HMAC-SHA256) - picks up the same ring version jsonwebtoken uses
+ring = "0.17"
+hex = "0.4"
 
 # Modules
 inventory = { path = "./modules/inventory" }
@@ -43,3 +51,4 @@ warehouse = { path = "./modules/warehouse" }
 sku = { path = "./modules/sku" }
 supplier = { path = "./modules/supplier" }
 purchase = { path = "./modules/purchase" }
+transfer = { path = "./modules/transfer" }

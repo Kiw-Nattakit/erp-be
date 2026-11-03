@@ -4,6 +4,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 use chrono::Datelike;
 use rand::Rng;
+use sea_orm::DatabaseConnection;
+
+use inventory::application::stock_service::{self, AdjustRequest, StockReference};
 
 use crate::domain::{
     DomainError,
@@ -22,11 +25,22 @@ use super::{
 
 pub struct PurchaseService {
     repository: Arc<dyn PurchaseRepository>,
+    /// Present in the running app: goods receipts are posted to the stock ledger.
+    db: Option<DatabaseConnection>,
 }
 
 impl PurchaseService {
     pub fn new(repository: Arc<dyn PurchaseRepository>) -> Self {
-        Self { repository }
+        Self { repository, db: None }
+    }
+
+    /// Service with a live DB handle, so `create_gr` also moves stock and
+    /// updates the referenced purchase order.
+    pub fn with_stock(
+        repository: Arc<dyn PurchaseRepository>,
+        db: DatabaseConnection,
+    ) -> Self {
+        Self { repository, db: Some(db) }
     }
     
     /// Generate PR number
@@ -189,8 +203,99 @@ impl PurchaseService {
         }
         
         self.repository.save_gr(&gr).await.map_err(DomainError::from)?;
-        
+
+        self.post_receipt_to_stock(&gr).await?;
+        self.apply_receipt_to_po(&gr).await?;
+
         Ok(GoodsReceiptResponse::from(gr))
+    }
+
+    /// Push every received line into `inventory_levels` / `inventory_transactions`
+    /// so stock actually increases. Each line uses its own idempotency key
+    /// (`<gr_number>:<sku_id>`) so retrying the same receipt cannot double-count.
+    async fn post_receipt_to_stock(&self, gr: &GoodsReceipt) -> Result<(), DomainError> {
+        let Some(db) = self.db.as_ref() else {
+            return Ok(());
+        };
+
+        for item in &gr.line_items {
+            let request = AdjustRequest {
+                sku_id: item.sku_id,
+                warehouse_id: gr.warehouse_id,
+                quantity: item.received_quantity.value() as f64,
+                reason: format!("Goods receipt {}", gr.gr_number),
+                notes: item.condition_notes.clone(),
+            };
+
+            stock_service::adjust(
+                db,
+                request,
+                Some(format!("{}:{}", gr.gr_number, item.sku_id)),
+                gr.received_by.clone(),
+                Some(StockReference::goods_receipt(gr.id, &gr.gr_number)),
+            )
+            .await
+            .map_err(|error| {
+                DomainError::Validation(format!(
+                    "Failed to post stock for SKU {}: {}",
+                    item.sku_id, error
+                ))
+            })?;
+        }
+
+        Ok(())
+    }
+
+    /// Roll the received quantities into the purchase order and flip its status
+    /// to `PARTIALLY_RECEIVED` / `RECEIVED`.
+    async fn apply_receipt_to_po(&self, gr: &GoodsReceipt) -> Result<(), DomainError> {
+        let Some(po_id) = gr.po_id else {
+            return Ok(());
+        };
+
+        let Some(mut po) = self
+            .repository
+            .find_po_by_id(po_id)
+            .await
+            .map_err(DomainError::from)?
+        else {
+            return Ok(());
+        };
+
+        for received in &gr.line_items {
+            if let Some(line) = po
+                .line_items
+                .iter_mut()
+                .find(|line| line.sku_id == received.sku_id)
+            {
+                let total = line.received_quantity.value() + received.received_quantity.value();
+                line.received_quantity = Quantity::new(total).unwrap_or_else(|_| Quantity::zero());
+            }
+        }
+
+        let fully_received = po
+            .line_items
+            .iter()
+            .all(|line| line.received_quantity.value() >= line.ordered_quantity.value());
+
+        if fully_received {
+            po.status = POStatus::Received;
+            po.received_at = Some(chrono::Utc::now());
+        } else if po
+            .line_items
+            .iter()
+            .any(|line| line.received_quantity.value() > 0)
+        {
+            po.status = POStatus::PartiallyReceived;
+        }
+
+        po.updated_at = chrono::Utc::now();
+        self.repository
+            .update_po(&po)
+            .await
+            .map_err(DomainError::from)?;
+
+        Ok(())
     }
     
     pub async fn get_gr(&self, id: Uuid) -> Result<GoodsReceiptResponse, DomainError> {

@@ -141,6 +141,32 @@ impl LeaveBalance {
         self.updated_at = Utc::now();
     }
 
+    /// Convert reserved days into used days (when leave is approved).
+    ///
+    /// The days were already reserved by [`Self::add_pending`] when the request
+    /// was submitted, so this must **not** go through [`Self::can_deduct`] -
+    /// availability has already been reduced by the reservation.
+    pub fn consume_pending(&mut self, days: Decimal) -> Result<(), super::DomainError> {
+        if days <= dec!(0) {
+            return Err(super::DomainError::Validation(
+                "Days to consume must be greater than zero".to_string(),
+            ));
+        }
+
+        if self.pending_days < days {
+            return Err(super::DomainError::InsufficientBalance {
+                requested: days,
+                available: self.available_days() + self.pending_days,
+            });
+        }
+
+        self.pending_days -= days;
+        self.used_days += days;
+        self.version += 1;
+        self.updated_at = Utc::now();
+        Ok(())
+    }
+
     /// Cancel pending days (for request cancellation)
     pub fn cancel_pending(&mut self, days: Decimal) {
         self.release_pending(days);

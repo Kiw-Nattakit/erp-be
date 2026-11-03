@@ -115,6 +115,15 @@ impl GRStatus {
             GRStatus::Rejected => "REJECTED",
         }
     }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.to_uppercase().as_str() {
+            "PENDING" => GRStatus::Pending,
+            "INSPECTED" => GRStatus::Inspected,
+            "REJECTED" => GRStatus::Rejected,
+            _ => GRStatus::Received,
+        }
+    }
 }
 
 /// Purchase Requisition Line Item

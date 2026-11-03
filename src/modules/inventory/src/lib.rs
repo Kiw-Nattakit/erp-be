@@ -11,4 +11,4 @@ pub mod presentation;
 pub use domain::{InventoryItem, Quantity, Sku, DomainError, RepositoryError};
 pub use application::{CreateItemDto, ItemResponse, CreateItemCommand};
 pub use infrastructure::PostgresInventoryRepository;
-pub use presentation::create_router;
+pub use presentation::{create_router, create_v1_router};

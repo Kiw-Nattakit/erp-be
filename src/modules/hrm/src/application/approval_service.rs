@@ -147,20 +147,15 @@ impl ApprovalService {
                 year,
             ))?;
 
-        // 5. Check sufficient balance
-        if !balance.can_deduct(total_days) {
-            return Err(DomainError::InsufficientBalance {
-                requested: total_days,
-                available: balance.available_days(),
-            });
-        }
-
-        // 6. Update balance: deduct from used_days and release from pending_days
-        balance.deduct(total_days).map_err(|_| DomainError::InsufficientBalance {
+        // 5. Convert the reserved pending days into used days.
+        //
+        // The days were reserved when the request was created, so availability
+        // is already reduced - checking `can_deduct` here would always fail when
+        // the reservation consumed the remaining balance.
+        balance.consume_pending(total_days).map_err(|_| DomainError::InsufficientBalance {
             requested: total_days,
-            available: balance.available_days(),
+            available: balance.available_days() + balance.pending_days,
         })?;
-        balance.release_pending(total_days);
         
         self.leave_balance_repo
             .update_in_tx(&tx, &balance)

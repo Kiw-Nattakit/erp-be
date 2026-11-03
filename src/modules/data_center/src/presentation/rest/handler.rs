@@ -104,7 +104,9 @@ pub async fn delete_data_center(
 
 pub fn create_router(repo: PostgresDataCenterRepository) -> Router {
     Router::new()
+        // Accept both `/api/modules/data-centers` and `/api/modules/data-centers/`
+        .route("", get(list_data_centers).post(create_data_center))
         .route("/", get(list_data_centers).post(create_data_center))
-        .route("/{id}", get(get_data_center).delete(delete_data_center))
+        .route("/:id", get(get_data_center).delete(delete_data_center))
         .with_state(repo)
 }

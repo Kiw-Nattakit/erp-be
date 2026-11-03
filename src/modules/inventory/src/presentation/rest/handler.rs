@@ -148,6 +148,6 @@ pub async fn delete_inventory_item(
 pub fn create_router(repo: PostgresInventoryRepository) -> Router {
     Router::new()
         .route("/", get(list_inventory).post(create_inventory_item))
-        .route("/{id}", get(get_inventory_item).put(update_inventory_item).delete(delete_inventory_item))
+        .route("/:id", get(get_inventory_item).put(update_inventory_item).delete(delete_inventory_item))
         .with_state(repo)
 }
