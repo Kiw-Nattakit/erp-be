@@ -95,6 +95,26 @@ pub struct IssueRequest {
     pub notes: Option<String>,
 }
 
+/// หนึ่งบรรทัดของใบเบิกหลายรายการ (multi-line issue)
+#[derive(Debug, Clone, Deserialize)]
+pub struct IssueItemRequest {
+    pub sku_id: Uuid,
+    pub quantity: f64,
+}
+
+/// `POST /api/v1/inventory/issue-batch` — เบิกหลายรายการในธุรกรรมเดียว
+/// (ใช้โดย Job Order: ตัดอะไหล่ทั้งใบพร้อมกัน ไม่ตัดครึ่ง ๆ กลาง ๆ)
+#[derive(Debug, Clone, Deserialize)]
+pub struct IssueBatchRequest {
+    pub warehouse_id: Uuid,
+    pub items: Vec<IssueItemRequest>,
+    pub reason: String,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<Uuid>,
+    pub reference_number: Option<String>,
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct TransferItemRequest {
     pub sku_id: Uuid,
@@ -547,6 +567,190 @@ pub async fn issue(
         Some(reference),
     )
     .await
+}
+
+/// `POST /api/v1/inventory/issue-batch` — เบิกหลาย SKU จากคลังเดียวในธุรกรรมเดียว
+///
+/// ต่างจาก [`issue`] (บรรทัดเดียว) ตรงที่ล็อกระดับสต็อกของทุก SKU
+/// เรียงตาม `sku_id` ก่อน แล้วตรวจว่าพอทั้งหมด → เขียน ledger ทุกรายการ
+/// แล้ว commit ครั้งเดียว ถ้ารายการใดไม่พอจะไม่มีอะไรถูกตัดเลย
+pub async fn issue_batch(
+    db: &DatabaseConnection,
+    request: IssueBatchRequest,
+    idempotency_key: Option<String>,
+    created_by: String,
+) -> Result<Vec<InventoryBalanceDto>, StockError> {
+    if request.items.is_empty() {
+        return Err(StockError::Validation(
+            "Issue must contain at least one item".to_string(),
+        ));
+    }
+    if request.reason.trim().is_empty() {
+        return Err(StockError::Validation("Reason is required".to_string()));
+    }
+
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    let mut wanted: Vec<(Uuid, Decimal)> = Vec::with_capacity(request.items.len());
+    for item in &request.items {
+        if !seen.insert(item.sku_id) {
+            return Err(StockError::Validation(format!(
+                "Duplicate SKU in issue items: {}",
+                item.sku_id
+            )));
+        }
+        let quantity = to_decimal(item.quantity)?;
+        if quantity <= Decimal::ZERO {
+            return Err(StockError::Validation(
+                "Issue quantity must be greater than zero".to_string(),
+            ));
+        }
+        wanted.push((item.sku_id, quantity));
+    }
+    // ล็อก/ตรวจตามลำดับ sku_id เสมอ เพื่อกัน deadlock กับ request อื่น
+    wanted.sort_by_key(|(sku_id, _)| *sku_id);
+
+    let reference = StockReference::issue(
+        request
+            .reference_type
+            .unwrap_or_else(|| "ISSUE".to_string()),
+        request.reference_id,
+        request.reference_number,
+    );
+
+    let txn = db.begin().await?;
+
+    // idempotent replay: ถ้า key นี้เคยบันทึกแล้ว คืนยอดปัจจุบันโดยไม่ตัดซ้ำ
+    if let Some(key) = idempotency_key.as_deref() {
+        if transactions::Entity::find()
+            .filter(transactions::Column::IdempotencyKey.eq(key))
+            .one(&txn)
+            .await?
+            .is_some()
+        {
+            let mut replay = Vec::new();
+            for (sku_id, _) in &wanted {
+                if let Some(level) = levels::Entity::find()
+                    .filter(levels::Column::SkuId.eq(*sku_id))
+                    .filter(levels::Column::WarehouseId.eq(request.warehouse_id))
+                    .one(&txn)
+                    .await?
+                {
+                    replay.push(to_balance(&txn, level).await?);
+                }
+            }
+            txn.commit().await?;
+            return Ok(replay);
+        }
+    }
+
+    let sku_ids: Vec<Uuid> = wanted.iter().map(|(sku_id, _)| *sku_id).collect();
+    let locked = levels::Entity::find()
+        .filter(levels::Column::SkuId.is_in(sku_ids))
+        .filter(levels::Column::WarehouseId.eq(request.warehouse_id))
+        .order_by_asc(levels::Column::SkuId)
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+
+    let by_sku: HashMap<Uuid, levels::Model> = locked
+        .into_iter()
+        .map(|level| (level.sku_id, level))
+        .collect();
+
+    // ตรวจให้ครบก่อนเขียนอะไรทั้งสิ้น
+    for (sku_id, quantity) in &wanted {
+        let available = by_sku
+            .get(sku_id)
+            .map(|l| l.quantity)
+            .unwrap_or(Decimal::ZERO);
+        if available < *quantity {
+            let sku_code = skus::Entity::find_by_id(*sku_id)
+                .one(&txn)
+                .await?
+                .map(|sku| sku.sku_code)
+                .unwrap_or_else(|| sku_id.to_string());
+            return Err(StockError::InsufficientStock {
+                sku_code,
+                available: to_f64(&available),
+                requested: to_f64(quantity),
+            });
+        }
+    }
+
+    let reference_type = reference.reference_type.clone();
+    let reference_id = reference.reference_id;
+    let reference_number = reference.reference_number.clone();
+
+    let mut results = Vec::with_capacity(wanted.len());
+    for (sku_id, quantity) in &wanted {
+        let level = by_sku
+            .get(sku_id)
+            .cloned()
+            .ok_or_else(|| StockError::NotFound(format!("No stock for SKU {sku_id}")))?;
+
+        let mut active: levels::ActiveModel = level.clone().into();
+        active.quantity = Set(level.quantity - *quantity);
+        active.version = Set(level.version + 1);
+        active.updated_at = Set(Utc::now().naive_utc());
+        let updated = active.update(&txn).await?;
+
+        transactions::ActiveModel {
+            transaction_number: Set(next_transaction_number(&reference.transaction_prefix)),
+            transaction_type: Set(reference.transaction_type.clone()),
+            sku_id: Set(*sku_id),
+            warehouse_id: Set(request.warehouse_id),
+            quantity: Set(-*quantity),
+            reference_type: Set(Some(reference_type.clone())),
+            reference_id: Set(reference_id),
+            reference_number: Set(reference_number.clone()),
+            notes: Set(request
+                .notes
+                .clone()
+                .or_else(|| Some(request.reason.clone()))),
+            created_by: Set(created_by.clone()),
+            idempotency_key: Set(idempotency_key.clone()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+
+        results.push(to_balance(&txn, updated).await?);
+    }
+
+    txn.commit().await?;
+    Ok(results)
+}
+
+/// รายการเบิกที่อ้างถึงเอกสารเดียวกัน (เช่น ใบสั่งงานหนึ่งใบ)
+pub async fn list_issues_by_reference(
+    db: &DatabaseConnection,
+    reference_type: &str,
+    reference_id: Uuid,
+) -> Result<Vec<InventoryTransactionDto>, StockError> {
+    let rows = transactions::Entity::find()
+        .filter(transactions::Column::ReferenceType.eq(reference_type))
+        .filter(transactions::Column::ReferenceId.eq(reference_id))
+        .order_by_asc(transactions::Column::CreatedAt)
+        .all(db)
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|tx| InventoryTransactionDto {
+            id: tx.id,
+            transaction_number: tx.transaction_number,
+            transaction_type: tx.transaction_type,
+            sku_id: tx.sku_id,
+            warehouse_id: tx.warehouse_id,
+            quantity: to_f64(&tx.quantity),
+            reference_type: tx.reference_type,
+            reference_id: tx.reference_id,
+            reference_number: tx.reference_number,
+            notes: tx.notes,
+            created_by: tx.created_by,
+            created_at: tx.created_at,
+        })
+        .collect())
 }
 
 /// `POST /api/v1/inventory/transfer` - move stock between two warehouses.

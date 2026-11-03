@@ -551,6 +551,8 @@ presentation/rest/      handler 6 route + map error → 400/404/409
 | GET | `/api/modules/job-orders/:id` | ดูใบเดียว |
 | PUT | `/api/modules/job-orders/:id` | แก้ title/description/priority (เฉพาะ pending/in_progress) |
 | PUT | `/api/modules/job-orders/:id/status` | เปลี่ยนสถานะตาม state machine |
+| POST | `/api/modules/job-orders/:id/issues` | เบิกอะไหล่ → ตัดสต็อกจริง (atomic) |
+| GET | `/api/modules/job-orders/:id/issues` | อะไหล่ที่เบิกไปแล้วของใบงาน |
 | DELETE | `/api/modules/job-orders/:id` | ลบ (`404` ถ้าไม่มี) |
 
 **Flow: สร้าง → เริ่ม → ปิด**
@@ -587,13 +589,50 @@ UI แสดงปุ่มตาม ALLOWED_TRANSITIONS[status] (ซ่อน�
 | 400 | `VALIDATION_ERROR` | เลขที่ซ้ำ, สถานะที่ไม่รู้จัก |
 | 404 | `NOT_FOUND` | ไม่พบ id |
 | 409 | `INVALID_STATUS_TRANSITION` | กระโดดข้ามสถานะ (เช่น pending → completed) หรือแก้ใบที่จบแล้ว |
+| 409 | `INSUFFICIENT_STOCK` | เบิกอะไหล่เกินยอดคงเหลือ (ไม่ตัดอะไรเลย) |
+| 400 | `VALIDATION_ERROR` | เบิกจากใบที่จบ/ยกเลิกแล้ว, SKU ซ้ำ, จำนวน ≤ 0 |
 
-**ที่ยังไม่ผูกกัน (จงใจให้เป็นงานรอบถัดไป)**
+**Flow: เบิกอะไหล่ให้ใบสั่งงาน (ตัดสต็อกจริง)**
+
+```
+UI: ปุ่ม 🛒 "เบิกอะไหล่" (เฉพาะใบที่ pending / in_progress)
+    → drawer: เลือกคลัง + หลายบรรทัด (SKU, จำนวน) + เหตุผล/หมายเหตุ
+    → POST /api/modules/job-orders/:id/issues
+        { warehouse_id, items:[{sku_id, quantity}], reason?, notes? }
+  ▼
+JobOrderService::issue_materials
+  ├─ เช็คสถานะใบงาน (completed/cancelled → 400)
+  └─ inventory::stock_service::issue_batch(...)        ★ ธุรกรรมเดียว
+       ├─ validate: items ไม่ว่าง, ไม่มี SKU ซ้ำ, qty > 0
+       ├─ BEGIN
+       ├─ idempotent replay ถ้า X-Idempotency-Key เคยใช้
+       ├─ SELECT … FOR UPDATE inventory_levels เรียงตาม sku_id (กัน deadlock)
+       ├─ ตรวจสต็อกให้ครบ **ทุกบรรทัดก่อน** → ถ้าขาดแม้บรรทัดเดียว = ไม่ตัดเลย
+       ├─ UPDATE ระดับสต็อก + INSERT ledger ต่อบรรทัด
+       │     transaction_type=Issue, reference_type=JOB_ORDER,
+       │     reference_id=<job_order.id>, reference_number=<order_number>
+       └─ COMMIT
+  ▼
+201 [{sku_id, sku_code, sku_name, warehouse_code, quantity_after}]
+  ▼
+drawer รีเฟรชตาราง "อะไหล่ที่เบิกไปแล้ว" (GET /:id/issues) + ตารางใบงานรีเฟรช
+```
+
+**อ่านประวัติการเบิก**
+
+| Method | Path | ผล |
+|---|---|---|
+| GET | `/api/modules/job-orders/:id/issues` | รายการที่เบิกไปแล้ว (อ่านจาก `inventory_transactions` ที่ `reference_type=JOB_ORDER`) |
+
+**หมายเหตุสิทธิ์**: endpoint นี้อยู่ใต้ module `job_order` — ผู้ใช้ที่มี `job_order`
+แต่ไม่มี `inventory` ก็เบิกได้ (ตัดสต็อกผ่าน service ภายใน ไม่ได้เรียก API ข้าม module)
+ถ้าองค์กรต้องการแยกสิทธิ์ "เบิกของ" ออก ต้องเพิ่ม guard เฉพาะเส้นนี้
+
+**ที่ยังไม่ผูกกัน**
 
 - `assignee_id` / `due_date` — ยังไม่มีผู้รับผิดชอบและกำหนดเสร็จ
-- การตัดสต็อก: ยังไม่เชื่อมกับ `POST /api/v1/inventory/issue`
-  (endpoint issue รองรับ `reference_type=JOB_ORDER` + `reference_id` อยู่แล้ว — แค่ยังไม่มี UI/การเรียกจาก job order)
-- pagination ฝั่ง server (ตอนนี้คืนทั้งหมด)
+- pagination ฝั่ง server (list ใบงานคืนทั้งหมด)
+- ใบเบิกย้อนกลับ (คืนของเข้าไปในงาน) ยังไม่มี — ต้องใช้ `POST /api/v1/inventory/adjust`
 
 ### 10.2 Data Center (`/api/modules/data-centers`)
 

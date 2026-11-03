@@ -5,21 +5,49 @@
 
 use uuid::Uuid;
 
+use inventory::application::stock_service::{
+    self, IssueBatchRequest, IssueItemRequest, StockError,
+};
+use sea_orm::DatabaseConnection;
+
 use crate::domain::{
     entity::{JobOrder, JobOrderStatus, Priority},
     DomainError,
 };
 use crate::infrastructure::PostgresJobOrderRepository;
 
-use super::dto::{CreateJobOrderDto, JobOrderResponse, UpdateJobOrderDto};
+use super::dto::{
+    CreateJobOrderDto, IssueMaterialsDto, IssuedMaterialResponse, JobOrderResponse,
+    MaterialIssueResponse, UpdateJobOrderDto,
+};
+
+/// reference type ที่บันทึกลง ledger เมื่อเบิกอะไหล่ให้ใบสั่งงาน
+pub const REFERENCE_TYPE: &str = "JOB_ORDER";
 
 pub struct JobOrderService {
     repository: PostgresJobOrderRepository,
+    /// ต้องมีเพื่อตัดสต็อก (ถ้าไม่มี = โหมดอ่านอย่างเดียว/tests)
+    db: Option<DatabaseConnection>,
 }
 
 impl JobOrderService {
     pub fn new(repository: PostgresJobOrderRepository) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            db: None,
+        }
+    }
+
+    /// service ที่ตัดสต็อกได้ (ใช้ใน production)
+    pub fn with_stock(repository: PostgresJobOrderRepository, db: DatabaseConnection) -> Self {
+        Self {
+            repository,
+            db: Some(db),
+        }
+    }
+
+    fn stock_error(error: StockError) -> DomainError {
+        DomainError::Validation(error.to_string())
     }
 
     fn repo_err(error: crate::domain::error::RepositoryError) -> DomainError {
@@ -133,6 +161,115 @@ impl JobOrderService {
             .map_err(Self::repo_err)?;
 
         Ok(JobOrderResponse::from(&order))
+    }
+
+    /// เบิกอะไหล่ให้ใบสั่งงาน: ตัดสต็อกจริงผ่าน inventory (ledger อ้าง JOB_ORDER)
+    ///
+    /// ทำในธุรกรรมเดียวของ inventory → ถ้ารายการใดไม่พอ ไม่มีอะไรถูกตัดเลย
+    /// งานที่ปิด/ยกเลิกแล้วเบิกไม่ได้
+    pub async fn issue_materials(
+        &self,
+        id: Uuid,
+        dto: IssueMaterialsDto,
+        idempotency_key: Option<String>,
+        actor: String,
+    ) -> Result<Vec<IssuedMaterialResponse>, DomainError> {
+        let db = self.db.as_ref().ok_or_else(|| {
+            DomainError::Validation(
+                "Stock integration is not enabled for this instance".to_string(),
+            )
+        })?;
+
+        let order = self
+            .repository
+            .find_by_id(id)
+            .await
+            .map_err(Self::repo_err)?
+            .ok_or_else(|| DomainError::ItemNotFound(id.to_string()))?;
+
+        if matches!(
+            order.status,
+            JobOrderStatus::Completed | JobOrderStatus::Cancelled
+        ) {
+            return Err(DomainError::Validation(format!(
+                "Cannot issue materials for a {} job order",
+                order.status.as_str()
+            )));
+        }
+
+        let balances = stock_service::issue_batch(
+            db,
+            IssueBatchRequest {
+                warehouse_id: dto.warehouse_id,
+                items: dto
+                    .items
+                    .into_iter()
+                    .map(|item| IssueItemRequest {
+                        sku_id: item.sku_id,
+                        quantity: item.quantity,
+                    })
+                    .collect(),
+                reason: dto
+                    .reason
+                    .unwrap_or_else(|| format!("Job order {}", order.order_number)),
+                reference_type: Some(REFERENCE_TYPE.to_string()),
+                reference_id: Some(order.id),
+                reference_number: Some(order.order_number.clone()),
+                notes: dto.notes,
+            },
+            idempotency_key,
+            actor,
+        )
+        .await
+        .map_err(Self::stock_error)?;
+
+        Ok(balances
+            .into_iter()
+            .map(|balance| IssuedMaterialResponse {
+                sku_id: balance.inventory.sku_id,
+                sku_code: balance.sku_code,
+                sku_name: balance.sku_name,
+                warehouse_code: balance.warehouse_code,
+                quantity_after: balance.inventory.quantity,
+            })
+            .collect())
+    }
+
+    /// อะไหล่ที่เบิกไปแล้วของใบสั่งงาน (อ่านจาก ledger)
+    pub async fn list_materials(
+        &self,
+        id: Uuid,
+    ) -> Result<Vec<MaterialIssueResponse>, DomainError> {
+        let db = self.db.as_ref().ok_or_else(|| {
+            DomainError::Validation(
+                "Stock integration is not enabled for this instance".to_string(),
+            )
+        })?;
+
+        // ต้องมีใบสั่งงานจริงก่อน (404 ถ้าไม่พบ)
+        self.repository
+            .find_by_id(id)
+            .await
+            .map_err(Self::repo_err)?
+            .ok_or_else(|| DomainError::ItemNotFound(id.to_string()))?;
+
+        let rows = stock_service::list_issues_by_reference(db, REFERENCE_TYPE, id)
+            .await
+            .map_err(Self::stock_error)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| MaterialIssueResponse {
+                transaction_id: row.id,
+                transaction_number: row.transaction_number,
+                sku_id: row.sku_id,
+                warehouse_id: row.warehouse_id,
+                quantity: row.quantity.abs(),
+                notes: row.notes,
+                created_by: row.created_by,
+                created_at: row.created_at.to_string(),
+            })
+            .collect())
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DomainError> {

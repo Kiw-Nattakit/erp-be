@@ -208,7 +208,10 @@ async fn main() -> anyhow::Result<()> {
 
     // Routes
     let inventory_routes = inventory_router(inventory_repo.clone());
-    let job_order_service = std::sync::Arc::new(JobOrderService::new(job_order_repo.clone()));
+    let job_order_service = std::sync::Arc::new(JobOrderService::with_stock(
+        job_order_repo.clone(),
+        db.clone(),
+    ));
     let job_order_routes = job_order_router(job_order_service);
     let data_center_routes = data_center_router(data_center_repo.clone());
     let hrm_routes = hrm_router(

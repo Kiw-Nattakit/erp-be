@@ -294,6 +294,27 @@ npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
 
 ---
 
+## 2.12 รอบที่ 11 — Job Order ตัดสต็อกได้จริง (เบิกอะไหล่)
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| M1 | **`stock_service::issue_batch()`** | `inventory/.../stock_service.rs` | เบิกหลาย SKU จากคลังเดียวใน **ธุรกรรมเดียว**: validate ทั้งหมด → lock `inventory_levels` เรียงตาม `sku_id` (กัน deadlock) → ตรวจว่าพอทุกบรรทัด → เขียน ledger ทุกบรรทัด → commit; ถ้าขาดแม้บรรทัดเดียว **ไม่ตัดอะไรเลย** + รองรับ `X-Idempotency-Key` (replay) |
+| M2 | **`list_issues_by_reference()`** | เดียวกัน | อ่านรายการเบิกที่อ้างเอกสารเดียวกัน (เช่น ใบสั่งงานหนึ่งใบ) จาก ledger |
+| M3 | **`JobOrderService::issue_materials / list_materials`** | `job_order/.../application/service.rs` | ผูก `inventory` crate เข้า job_order; ตรวจสถานะใบงานก่อนเบิก (จบ/ยกเลิก → 400); ส่ง reference `JOB_ORDER` + เลขใบงานลง ledger |
+| M4 | **2 endpoint ใหม่** | `job_order/.../rest/handler.rs` | `POST /:id/issues` (201 + ยอดคงเหลือหลังตัด), `GET /:id/issues` (ประวัติ) |
+| M5 | **UI drawer เบิกอะไหล่** | `components/JobOrder/drawers/IssueMaterialDrawer.tsx` (ใหม่) | เลือกคลัง + หลายบรรทัด (กัน SKU ซ้ำ), เหตุผล/หมายเหตุ, แสดง "อะไหล่ที่เบิกไปแล้ว" จาก ledger, แจ้งยอดคงเหลือหลังตัด |
+| M6 | **ปุ่มในตารางใบงาน** | `components/JobOrder/JobOrder.tsx` | ปุ่ม 🛒 เบิกอะไหล่ เฉพาะใบ `pending` / `in_progress` |
+
+**ผลตรวจรอบที่ 11**
+```bash
+cargo fmt --all -- --check   # clean
+cargo clippy -D warnings     # 0 warning
+cargo test --workspace       # 74 passed
+npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
+```
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash

@@ -1446,6 +1446,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "inventory",
  "sea-orm",
  "serde",
  "serde_json",

@@ -9,7 +9,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, put},
     Json, Router,
@@ -19,7 +19,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::dto::{
-    CreateJobOrderDto, JobOrderResponse, UpdateJobOrderDto, UpdateJobOrderStatusDto,
+    CreateJobOrderDto, IssueMaterialsDto, IssuedMaterialResponse, JobOrderResponse,
+    MaterialIssueResponse, UpdateJobOrderDto, UpdateJobOrderStatusDto,
 };
 use crate::application::JobOrderService;
 use crate::domain::DomainError;
@@ -78,6 +79,22 @@ pub struct ListQuery {
     pub status: Option<String>,
 }
 
+fn idempotency_key(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-idempotency-key")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn actor(headers: &HeaderMap) -> String {
+    headers
+        .get("x-username")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "system".to_string())
+}
+
 /// `GET /api/modules/job-orders`
 pub async fn list_job_orders(
     State(state): State<AppState>,
@@ -125,6 +142,30 @@ pub async fn change_job_order_status(
     Ok(Json(updated))
 }
 
+/// `POST /api/modules/job-orders/:id/issues` — เบิกอะไหล่ (ตัดสต็อกจริง)
+pub async fn issue_materials(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<IssueMaterialsDto>,
+) -> Result<(StatusCode, Json<Vec<IssuedMaterialResponse>>), HandlerError> {
+    let issued = state
+        .service
+        .issue_materials(id, body, idempotency_key(&headers), actor(&headers))
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(issued)))
+}
+
+/// `GET /api/modules/job-orders/:id/issues` — อะไหล่ที่เบิกไปแล้ว
+pub async fn list_materials(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<MaterialIssueResponse>>, HandlerError> {
+    let rows = state.service.list_materials(id).await?;
+    Ok(Json(rows))
+}
+
 /// `DELETE /api/modules/job-orders/:id`
 pub async fn delete_job_order(
     State(state): State<AppState>,
@@ -148,5 +189,6 @@ pub fn create_router(service: Arc<JobOrderService>) -> Router {
                 .delete(delete_job_order),
         )
         .route("/:id/status", put(change_job_order_status))
+        .route("/:id/issues", get(list_materials).post(issue_materials))
         .with_state(state)
 }

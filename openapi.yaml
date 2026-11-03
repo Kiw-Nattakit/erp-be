@@ -1137,6 +1137,85 @@ paths:
         '204': { description: Deleted }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/modules/job-orders/{id}/issues:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [job-orders]
+      summary: อะไหล่ที่เบิกไปแล้วของใบสั่งงาน (อ่านจาก stock ledger)
+      responses:
+        '200':
+          description: รายการเบิก (อ้าง reference_type=JOB_ORDER)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    transaction_id: { type: string, format: uuid }
+                    transaction_number: { type: string }
+                    sku_id: { type: string, format: uuid }
+                    warehouse_id: { type: string, format: uuid }
+                    quantity: { type: number }
+                    notes: { type: string, nullable: true }
+                    created_by: { type: string }
+                    created_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [job-orders]
+      summary: เบิกอะไหล่ให้ใบสั่งงาน (ตัดสต็อกจริง)
+      description: |
+        ตัดสต็อกผ่าน inventory ใน **ธุรกรรมเดียว**: ถ้ารายการใดสต็อกไม่พอ
+        จะไม่มีอะไรถูกตัดเลย (atomic) และ ledger จะบันทึก
+        `transaction_type=Issue`, `reference_type=JOB_ORDER`,
+        `reference_id=<job order id>`
+        ใบที่ `completed` / `cancelled` เบิกไม่ได้
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, items]
+              properties:
+                warehouse_id: { type: string, format: uuid }
+                reason: { type: string, nullable: true }
+                notes: { type: string, nullable: true }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, quantity]
+                    properties:
+                      sku_id: { type: string, format: uuid }
+                      quantity: { type: number, minimum: 0.0001 }
+      responses:
+        '201':
+          description: ตัดสต็อกสำเร็จ (คืนยอดคงเหลือหลังตัด)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    sku_id: { type: string, format: uuid }
+                    sku_code: { type: string }
+                    sku_name: { type: string }
+                    warehouse_code: { type: string }
+                    quantity_after: { type: number }
+        '400':
+          description: ข้อมูลไม่ถูกต้อง / เบิกจากใบที่จบแล้ว
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: สต็อกไม่พอ (INSUFFICIENT_STOCK) }
+
   /api/modules/job-orders/{id}/status:
     parameters:
       - $ref: '#/components/parameters/Id'
