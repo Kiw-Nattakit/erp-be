@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target
+**/target
+*.rs.bk
+*.pdb
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+
+# Local database dumps
+*.dump
+*.sql.gz
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/
