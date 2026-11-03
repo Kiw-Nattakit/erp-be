@@ -237,6 +237,31 @@ npm run build     # ✓ built in 16.6s · CSS 12.7 kB → 4.6 kB
 
 ---
 
+## 2.10 รอบที่ 9 — เก็บงานค้างในโค้ด (bug + tech debt)
+
+| # | อาการ | การแก้ |
+|---|---|---|
+| F1 | **เลขเอกสาร PR/PO/GR ชนกัน → 500** (ใช้ `rand() % 10000`) | ตาราง `document_sequences` (migration `m20240103_000002`) + `next_document_number()` ด้วย `INSERT … ON CONFLICT DO UPDATE … RETURNING` → เลขรันต่อวันแบบ atomic, รูปแบบ `PR-YYYYMMDD-0001` |
+| F2 | **Notification เขียนนอก transaction ของการอนุมัติ** → commit ล้มแล้วเหลือ notification ลอย | เพิ่ม `NotificationRepository::save_in_tx()` ใช้ทั้ง approve / reject / แจ้งผู้อนุมัติถัดไป |
+| F3 | **`inventory_levels` ไม่มี FK** → ลบ SKU/คลังแล้วเหลือแถวกำพร้า | migration `m20240103_000003`: ลบแถวกำพร้าเดิม + FK `ON DELETE RESTRICT` + index `warehouse_id` |
+| F4 | **`SERVER_HOST` ไม่มีผล** (`main.rs` hard-code `0.0.0.0`) | ใช้ `config.server.host` + log URL ที่ bind จริง |
+| F5 | **Filter ที่ API รับมาแล้วทิ้ง** (`?status=`, `?supplier_id=`, `?warehouse_id=`) | ส่งต่อไป service/repository จริง (`list_pos`, `list_grs`) |
+| F6 | **ปุ่ม "แก้ไข" บนตารางสต็อกเป็นทางตัน** (`console.log` + toast "กำลังพัฒนา") และไอคอนซ้ำกัน 2 ปุ่ม | ลบปุ่ม (แถวสต็อกต้องแก้ผ่าน adjust/issue/transfer) + เปลี่ยนไอคอนเป็น `SlidersOutlined` |
+| F7 | **log ทุก request ทุก environment** | `axiosInstance` log เฉพาะ `import.meta.env.DEV` |
+| F8 | **warning 59 จุด** (unused import / dead code) + **77 clippy warning** | เก็บจนเหลือ 0 (ลบ dead code, `cargo clippy --fix`, `clippy.toml` + allow พร้อมเหตุผล) |
+| F9 | ไม่มี CI | `.github/workflows/ci.yml` ทั้งสอง repo — backend: fmt/clippy `-D warnings`/check/test + job ยก PostgreSQL 16 รัน migration & smoke 3 ตัว; frontend: tsc/oxlint/build |
+| F10 | โค้ดไม่ผ่าน rustfmt | `cargo fmt --all` ทั้ง workspace (ตรวจ clippy/build/test ยังผ่าน 74 tests) |
+
+**ผลตรวจรอบที่ 9**
+```bash
+cargo fmt --all -- --check     # clean
+cargo clippy -D warnings       # 0 warning
+cargo test --workspace         # 74 passed
+npx tsc -b / npx oxlint src    # 0 error / 0 warning
+```
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash
