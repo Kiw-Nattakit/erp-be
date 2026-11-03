@@ -6,7 +6,7 @@
 use uuid::Uuid;
 
 use inventory::application::stock_service::{
-    self, IssueBatchRequest, IssueItemRequest, StockError,
+    self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError,
 };
 use sea_orm::DatabaseConnection;
 
@@ -18,7 +18,7 @@ use crate::infrastructure::PostgresJobOrderRepository;
 
 use super::dto::{
     CreateJobOrderDto, IssueMaterialsDto, IssuedMaterialResponse, JobOrderResponse,
-    MaterialIssueResponse, UpdateJobOrderDto,
+    MaterialIssueResponse, ReturnMaterialsDto, UpdateJobOrderDto,
 };
 
 /// reference type ที่บันทึกลง ledger เมื่อเบิกอะไหล่ให้ใบสั่งงาน
@@ -50,6 +50,54 @@ impl JobOrderService {
         DomainError::Validation(error.to_string())
     }
 
+    /// เติม `assignee_name` ให้ response (query ชื่อพนักงานครั้งเดียวต่อชุด)
+    async fn fill_assignee_names(
+        &self,
+        orders: &[JobOrder],
+        responses: &mut [JobOrderResponse],
+    ) -> Result<(), DomainError> {
+        let ids: Vec<Uuid> = orders
+            .iter()
+            .filter_map(|order| order.assignee_id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+
+        let names = self
+            .repository
+            .employee_names(ids)
+            .await
+            .map_err(Self::repo_err)?;
+
+        for (order, response) in orders.iter().zip(responses.iter_mut()) {
+            response.assignee_name = order.assignee_id.and_then(|id| names.get(&id).cloned());
+        }
+        Ok(())
+    }
+
+    /// พนักงานที่มอบหมายงานได้
+    pub async fn assignable_employees(
+        &self,
+    ) -> Result<Vec<crate::application::dto::AssignableEmployeeResponse>, DomainError> {
+        let rows = self
+            .repository
+            .assignable_employees()
+            .await
+            .map_err(Self::repo_err)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|(id, employee_number, full_name)| {
+                crate::application::dto::AssignableEmployeeResponse {
+                    id,
+                    employee_number,
+                    full_name,
+                }
+            })
+            .collect())
+    }
+
     fn repo_err(error: crate::domain::error::RepositoryError) -> DomainError {
         DomainError::ItemNotFound(error.to_string())
     }
@@ -77,16 +125,29 @@ impl JobOrderService {
             .map_err(Self::repo_err)?
             .ok_or_else(|| DomainError::ItemNotFound(id.to_string()))?;
 
-        Ok(JobOrderResponse::from(&order))
+        let mut responses = vec![JobOrderResponse::from(&order)];
+        self.fill_assignee_names(std::slice::from_ref(&order), &mut responses)
+            .await?;
+        Ok(responses.remove(0))
     }
 
     pub async fn create(&self, dto: CreateJobOrderDto) -> Result<JobOrderResponse, DomainError> {
-        let order = JobOrder::with_description(
+        let mut order = JobOrder::with_description(
             dto.order_number.trim().to_string(),
             dto.title,
             dto.description,
             Priority::from_i32(dto.priority),
         )?;
+
+        if dto.assignee_id.is_some() || dto.due_date.is_some() {
+            order.update_details(
+                order.title.clone(),
+                order.description.clone(),
+                order.priority,
+                dto.assignee_id,
+                dto.due_date,
+            )?;
+        }
 
         // เลขที่ใบสั่งงานต้องไม่ซ้ำ (unique ที่ DB → 409 จาก handler)
         if self
@@ -124,6 +185,8 @@ impl JobOrderService {
             dto.priority
                 .map(Priority::from_i32)
                 .unwrap_or(order.priority),
+            dto.assignee_id.or(order.assignee_id),
+            dto.due_date.or(order.due_date),
         )?;
 
         self.repository
@@ -235,6 +298,71 @@ impl JobOrderService {
             .collect())
     }
 
+    /// คืนอะไหล่ของใบสั่งงาน (เพิ่มสต็อกกลับ) — คืนเกินที่เบิกไปไม่ได้
+    pub async fn return_materials(
+        &self,
+        id: Uuid,
+        dto: ReturnMaterialsDto,
+        idempotency_key: Option<String>,
+        actor: String,
+    ) -> Result<Vec<IssuedMaterialResponse>, DomainError> {
+        let db = self.db.as_ref().ok_or_else(|| {
+            DomainError::Validation(
+                "Stock integration is not enabled for this instance".to_string(),
+            )
+        })?;
+
+        let order = self
+            .repository
+            .find_by_id(id)
+            .await
+            .map_err(Self::repo_err)?
+            .ok_or_else(|| DomainError::ItemNotFound(id.to_string()))?;
+
+        if order.status == JobOrderStatus::Cancelled {
+            return Err(DomainError::Validation(
+                "Cannot return materials for a cancelled job order".to_string(),
+            ));
+        }
+
+        let balances = stock_service::return_batch(
+            db,
+            ReturnBatchRequest {
+                warehouse_id: dto.warehouse_id,
+                items: dto
+                    .items
+                    .into_iter()
+                    .map(|item| IssueItemRequest {
+                        sku_id: item.sku_id,
+                        quantity: item.quantity,
+                    })
+                    .collect(),
+                reason: dto
+                    .reason
+                    .unwrap_or_else(|| format!("Job order {} (return)", order.order_number)),
+                reference_type: Some(REFERENCE_TYPE.to_string()),
+                reference_id: Some(order.id),
+                reference_number: Some(order.order_number.clone()),
+                notes: dto.notes,
+            },
+            idempotency_key,
+            actor,
+        )
+        .await
+        .map_err(Self::stock_error)?;
+
+        Ok(balances
+            .into_iter()
+            .map(|balance| IssuedMaterialResponse {
+                sku_id: balance.inventory.sku_id,
+                sku_code: balance.sku_code,
+                sku_name: balance.sku_name,
+                warehouse_code: balance.warehouse_code,
+                quantity_after: balance.inventory.quantity,
+            })
+            .collect())
+    }
+
     /// อะไหล่ที่เบิกไปแล้วของใบสั่งงาน (อ่านจาก ledger)
     pub async fn list_materials(
         &self,
@@ -262,6 +390,7 @@ impl JobOrderService {
             .map(|row| MaterialIssueResponse {
                 transaction_id: row.id,
                 transaction_number: row.transaction_number,
+                transaction_type: row.transaction_type,
                 sku_id: row.sku_id,
                 warehouse_id: row.warehouse_id,
                 quantity: row.quantity.abs(),

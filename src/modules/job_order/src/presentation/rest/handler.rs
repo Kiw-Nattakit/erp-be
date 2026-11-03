@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::{get, put},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -19,8 +19,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::dto::{
-    CreateJobOrderDto, IssueMaterialsDto, IssuedMaterialResponse, JobOrderResponse,
-    MaterialIssueResponse, UpdateJobOrderDto, UpdateJobOrderStatusDto,
+    AssignableEmployeeResponse, CreateJobOrderDto, IssueMaterialsDto, IssuedMaterialResponse,
+    JobOrderResponse, MaterialIssueResponse, ReturnMaterialsDto, UpdateJobOrderDto,
+    UpdateJobOrderStatusDto,
 };
 use crate::application::JobOrderService;
 use crate::domain::DomainError;
@@ -157,6 +158,29 @@ pub async fn issue_materials(
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
+/// `POST /api/modules/job-orders/:id/returns` — คืนอะไหล่ (เพิ่มสต็อกกลับ)
+pub async fn return_materials(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<ReturnMaterialsDto>,
+) -> Result<(StatusCode, Json<Vec<IssuedMaterialResponse>>), HandlerError> {
+    let returned = state
+        .service
+        .return_materials(id, body, idempotency_key(&headers), actor(&headers))
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(returned)))
+}
+
+/// `GET /api/modules/job-orders/employees` — พนักงานที่มอบหมายงานได้
+pub async fn list_assignable_employees(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AssignableEmployeeResponse>>, HandlerError> {
+    let rows = state.service.assignable_employees().await?;
+    Ok(Json(rows))
+}
+
 /// `GET /api/modules/job-orders/:id/issues` — อะไหล่ที่เบิกไปแล้ว
 pub async fn list_materials(
     State(state): State<AppState>,
@@ -190,5 +214,7 @@ pub fn create_router(service: Arc<JobOrderService>) -> Router {
         )
         .route("/:id/status", put(change_job_order_status))
         .route("/:id/issues", get(list_materials).post(issue_materials))
+        .route("/:id/returns", post(return_materials))
+        .route("/employees", get(list_assignable_employees))
         .with_state(state)
 }

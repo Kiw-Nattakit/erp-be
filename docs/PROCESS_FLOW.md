@@ -552,7 +552,9 @@ presentation/rest/      handler 6 route + map error → 400/404/409
 | PUT | `/api/modules/job-orders/:id` | แก้ title/description/priority (เฉพาะ pending/in_progress) |
 | PUT | `/api/modules/job-orders/:id/status` | เปลี่ยนสถานะตาม state machine |
 | POST | `/api/modules/job-orders/:id/issues` | เบิกอะไหล่ → ตัดสต็อกจริง (atomic) |
-| GET | `/api/modules/job-orders/:id/issues` | อะไหล่ที่เบิกไปแล้วของใบงาน |
+| GET | `/api/modules/job-orders/:id/issues` | ประวัติเบิก/คืนของใบงาน |
+| POST | `/api/modules/job-orders/:id/returns` | คืนอะไหล่ → เพิ่มสต็อกกลับ (คืนเกินที่เบิกไม่ได้) |
+| GET | `/api/modules/job-orders/employees` | พนักงานที่มอบหมายงานได้ (dropdown) |
 | DELETE | `/api/modules/job-orders/:id` | ลบ (`404` ถ้าไม่มี) |
 
 **Flow: สร้าง → เริ่ม → ปิด**
@@ -628,11 +630,38 @@ drawer รีเฟรชตาราง "อะไหล่ที่เบิ�
 แต่ไม่มี `inventory` ก็เบิกได้ (ตัดสต็อกผ่าน service ภายใน ไม่ได้เรียก API ข้าม module)
 ถ้าองค์กรต้องการแยกสิทธิ์ "เบิกของ" ออก ต้องเพิ่ม guard เฉพาะเส้นนี้
 
+**Flow: คืนอะไหล่ (Return)**
+
+```
+UI: ปุ่ม ↩ "คืนอะไหล่" (ใบที่ไม่ถูกยกเลิก) → drawer โหมด return
+    → POST /api/modules/job-orders/:id/returns
+        { warehouse_id, items:[{sku_id, quantity}], reason?, notes? }
+  ▼
+JobOrderService::return_materials
+  ├─ ใบ cancelled → 400
+  └─ inventory::stock_service::return_batch(...)      ★ ธุรกรรมเดียว
+       ├─ BEGIN
+       ├─ ตรวจ "คืนเกินยอดที่เบิก" จาก ledger ของเอกสารนี้
+       │     (ผลรวม Issue − Return ต่อ SKU) → เกิน = 400
+       ├─ lock inventory_levels เรียงตาม sku_id
+       ├─ UPDATE quantity += , version + 1
+       ├─ INSERT ledger: transaction_type=Return, quantity เป็นบวก
+       └─ COMMIT
+  ▼
+201 [{sku_code, quantity_after}]
+```
+
+**ผู้รับผิดชอบ & กำหนดเสร็จ**
+
+| field | ที่มา | กติกา |
+|---|---|---|
+| `assignee_id` | `employees.id` (อ่านอย่างเดียวจากตารางของ module hrm) | FK `ON DELETE SET NULL` — พนักงานลาออกใบงานไม่หาย |
+| `assignee_name` | เติมจาก `employees` ตอนตอบ response | query ชื่อครั้งเดียวต่อชุด (ไม่ N+1) |
+| `due_date` | วันที่ (ระดับวัน) | ตั้งย้อนหลังไม่ได้ (400), UI แสดงป้าย "เลยกำหนด" เมื่อเลยวันและงานยังไม่จบ |
+
 **ที่ยังไม่ผูกกัน**
 
-- `assignee_id` / `due_date` — ยังไม่มีผู้รับผิดชอบและกำหนดเสร็จ
 - pagination ฝั่ง server (list ใบงานคืนทั้งหมด)
-- ใบเบิกย้อนกลับ (คืนของเข้าไปในงาน) ยังไม่มี — ต้องใช้ `POST /api/v1/inventory/adjust`
 
 ### 10.2 Data Center (`/api/modules/data-centers`)
 

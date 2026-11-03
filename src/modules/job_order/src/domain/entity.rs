@@ -1,6 +1,6 @@
 //! Job Order Entity
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -67,6 +67,10 @@ pub struct JobOrder {
     pub description: Option<String>,
     pub status: JobOrderStatus,
     pub priority: Priority,
+    /// ผู้รับผิดชอบ (อ้าง employees)
+    pub assignee_id: Option<Uuid>,
+    /// กำหนดเสร็จ (ระดับวัน)
+    pub due_date: Option<NaiveDate>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -99,6 +103,8 @@ impl JobOrder {
                 .filter(|value| !value.is_empty()),
             status: JobOrderStatus::Pending,
             priority,
+            assignee_id: None,
+            due_date: None,
             created_at: now,
             updated_at: now,
         })
@@ -110,6 +116,8 @@ impl JobOrder {
         title: String,
         description: Option<String>,
         priority: Priority,
+        assignee_id: Option<Uuid>,
+        due_date: Option<NaiveDate>,
     ) -> Result<(), DomainError> {
         if matches!(
             self.status,
@@ -126,6 +134,18 @@ impl JobOrder {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
         self.priority = priority;
+
+        // กันกำหนดเสร็จย้อนหลัง (ตรวจเฉพาะตอนตั้ง/เปลี่ยนค่า)
+        if let Some(due) = due_date {
+            if due < Utc::now().date_naive() && self.due_date != Some(due) {
+                return Err(DomainError::Validation(
+                    "Due date cannot be in the past".to_string(),
+                ));
+            }
+        }
+        self.assignee_id = assignee_id;
+        self.due_date = due_date;
+
         self.updated_at = Utc::now();
         Ok(())
     }

@@ -1,5 +1,6 @@
-//! Database layer - SeaORM entities
+//! Database module
 
+pub mod employee;
 pub mod entity;
 
-pub use entity::{ActiveModel, Entity, Model};
+pub use entity::{ActiveModel, Column, Entity, Model};

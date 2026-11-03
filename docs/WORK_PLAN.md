@@ -315,6 +315,29 @@ npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
 
 ---
 
+## 2.13 รอบที่ 12 — ผู้รับผิดชอบ/กำหนดเสร็จ + คืนอะไหล่
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| N1 | **`assignee_id` + `due_date`** | migration `m20240103_000004_job_order_assignment` | เพิ่มคอลัมน์ + FK `employees` (`ON DELETE SET NULL`) + index; ใบงานเดิมไม่เสียหาย (`ADD COLUMN IF NOT EXISTS`) |
+| N2 | **domain บังคับกติกา** | `job_order/.../domain/entity.rs` | `update_details()` รับ assignee/due date; ตั้งกำหนดเสร็จย้อนหลัง → `DomainError::Validation` |
+| N3 | **เติมชื่อผู้รับผิดชอบใน response** | `infrastructure/{repository,db/employee}.rs` | อ่าน `employees` แบบ read-only + `employee_names()` (query ครั้งเดียวต่อชุด ไม่ N+1) |
+| N4 | **`GET /:id/employees`** | handler | รายชื่อพนักงาน active สำหรับ dropdown (employee_number + ชื่อ) |
+| N5 | **`stock_service::return_batch()`** | `inventory/.../stock_service.rs` | คืนของในธุรกรรมเดียว, `transaction_type=Return`, ตรวจ **คืนเกินยอดที่เบิก** จาก ledger ของเอกสารอ้างอิง |
+| N6 | **`POST /:id/returns`** | `job_order` service+handler | คืนอะไหล่ต่อใบงาน (ใบ cancelled คืนไม่ได้); ประวัติ `GET /:id/issues` คืนทั้ง Issue และ Return พร้อม `transaction_type` |
+| N7 | **UI** | `components/JobOrder/*` | ฟอร์มสร้าง/แก้ไขมีผู้รับผิดชอบ + กำหนดเสร็จ, คอลัมน์ใหม่ + ป้าย "เลยกำหนด", ปุ่ม ↩ คืนอะไหล่, drawer รองรับ 2 โหมด (เบิก/คืน) และประวัติแสดง +/- พร้อมป้ายประเภท |
+| N8 | **เอกสาร** | `docs/PROCESS_FLOW.md` §10.1, `openapi.yaml` | flow คืนอะไหล่ + ตารางกติกา assignee/due date; OpenAPI เพิ่ม `/:id/returns`, `/employees`, field ใหม่ |
+
+**ผลตรวจรอบที่ 12**
+```bash
+cargo fmt --all -- --check   # clean
+cargo clippy -D warnings     # 0 warning
+cargo test --workspace       # 74 passed
+npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
+```
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash

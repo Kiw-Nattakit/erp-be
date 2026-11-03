@@ -3,6 +3,7 @@
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
 };
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::db::Entity;
@@ -41,6 +42,50 @@ impl PostgresJobOrderRepository {
             .map_err(RepositoryError::Database)?;
 
         Ok(result.map(model_to_domain))
+    }
+
+    /// ชื่อ-นามสกุลของผู้รับผิดชอบ (สำหรับแสดงใน response)
+    pub async fn employee_names(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> Result<HashMap<Uuid, String>, RepositoryError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let rows = super::db::employee::Entity::find()
+            .filter(super::db::employee::Column::Id.is_in(ids))
+            .all(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|employee| (employee.id, employee.full_name()))
+            .collect())
+    }
+
+    /// รายชื่อพนักงานที่มอบหมายงานได้ (active เท่านั้น)
+    pub async fn assignable_employees(
+        &self,
+    ) -> Result<Vec<(Uuid, String, String)>, RepositoryError> {
+        let rows = super::db::employee::Entity::find()
+            .filter(super::db::employee::Column::Status.eq("Active"))
+            .order_by_asc(super::db::employee::Column::EmployeeNumber)
+            .all(&self.db)
+            .await
+            .map_err(RepositoryError::Database)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|employee| {
+                (
+                    employee.id,
+                    employee.employee_number.clone(),
+                    employee.full_name(),
+                )
+            })
+            .collect())
     }
 
     pub async fn save(&self, order: &JobOrder) -> Result<(), RepositoryError> {
@@ -101,6 +146,8 @@ fn model_to_domain(model: super::db::Model) -> JobOrder {
             _ => JobOrderStatus::Pending,
         },
         priority: Priority::from_i32(model.priority),
+        assignee_id: model.assignee_id,
+        due_date: model.due_date,
         created_at: model.created_at,
         updated_at: model.updated_at,
     }
@@ -115,7 +162,9 @@ fn domain_to_active(order: &JobOrder) -> super::db::ActiveModel {
         title: Set(order.title.clone()),
         description: Set(order.description.clone()),
         status: Set(order.status.as_str().to_string()),
-        priority: Set(order.priority as i32),
+        priority: Set(order.priority.as_i32()),
+        assignee_id: Set(order.assignee_id),
+        due_date: Set(order.due_date),
         created_at: Set(order.created_at),
         updated_at: Set(order.updated_at),
     }

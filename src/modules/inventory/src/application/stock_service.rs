@@ -115,6 +115,19 @@ pub struct IssueBatchRequest {
     pub notes: Option<String>,
 }
 
+/// `POST /api/v1/inventory/return-batch` — คืนของเข้าเดิม (เช่น อะไหล่ที่เบิกเกิน)
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReturnBatchRequest {
+    pub warehouse_id: Uuid,
+    pub items: Vec<IssueItemRequest>,
+    pub reason: String,
+    /// เอกสารต้นทางที่เคยเบิก (ใช้ตรวจว่าไม่คืนเกินที่เบิกไป)
+    pub reference_type: Option<String>,
+    pub reference_id: Option<Uuid>,
+    pub reference_number: Option<String>,
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct TransferItemRequest {
     pub sku_id: Uuid,
@@ -715,6 +728,143 @@ pub async fn issue_batch(
         .await?;
 
         results.push(to_balance(&txn, updated).await?);
+    }
+
+    txn.commit().await?;
+    Ok(results)
+}
+
+/// `POST /api/v1/inventory/return-batch` — คืนของจากเอกสารที่เคยเบิก
+///
+/// เพิ่มสต็อกกลับเข้าเดิมในธุรกรรมเดียว และ **ห้ามคืนเกินยอดที่เบิกไป** ของ
+/// เอกสารอ้างอิงเดียวกัน (ดูจาก ledger: Issue − Return ต่อ SKU)
+pub async fn return_batch(
+    db: &DatabaseConnection,
+    request: ReturnBatchRequest,
+    idempotency_key: Option<String>,
+    created_by: String,
+) -> Result<Vec<InventoryBalanceDto>, StockError> {
+    if request.items.is_empty() {
+        return Err(StockError::Validation(
+            "Return must contain at least one item".to_string(),
+        ));
+    }
+
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    let mut wanted: Vec<(Uuid, Decimal)> = Vec::with_capacity(request.items.len());
+    for item in &request.items {
+        if !seen.insert(item.sku_id) {
+            return Err(StockError::Validation(format!(
+                "Duplicate SKU in return items: {}",
+                item.sku_id
+            )));
+        }
+        let quantity = to_decimal(item.quantity)?;
+        if quantity <= Decimal::ZERO {
+            return Err(StockError::Validation(
+                "Return quantity must be greater than zero".to_string(),
+            ));
+        }
+        wanted.push((item.sku_id, quantity));
+    }
+    wanted.sort_by_key(|(sku_id, _)| *sku_id);
+
+    let reference_type = request
+        .reference_type
+        .clone()
+        .unwrap_or_else(|| "ISSUE".to_string());
+
+    let txn = db.begin().await?;
+
+    // ต้องรู้ยอดที่เบิกไปของเอกสารนี้ก่อน (ถ้าระบุ reference_id มา)
+    if let Some(reference_id) = request.reference_id {
+        for (sku_id, quantity) in &wanted {
+            let issued = transactions::Entity::find()
+                .filter(transactions::Column::ReferenceType.eq(reference_type.clone()))
+                .filter(transactions::Column::ReferenceId.eq(reference_id))
+                .filter(transactions::Column::SkuId.eq(*sku_id))
+                .all(&txn)
+                .await?
+                .into_iter()
+                .fold(Decimal::ZERO, |sum, tx| {
+                    // Issue ถูกบันทึกเป็นค่าลบ, Return เป็นค่าบวก
+                    if tx.quantity < Decimal::ZERO {
+                        sum + tx.quantity.abs()
+                    } else {
+                        sum - tx.quantity
+                    }
+                });
+
+            if issued < *quantity {
+                let sku_code = skus::Entity::find_by_id(*sku_id)
+                    .one(&txn)
+                    .await?
+                    .map(|sku| sku.sku_code)
+                    .unwrap_or_else(|| sku_id.to_string());
+                return Err(StockError::Validation(format!(
+                    "Cannot return {quantity} of {sku_code}: only {issued} issued so far"
+                )));
+            }
+        }
+    }
+
+    let sku_ids: Vec<Uuid> = wanted.iter().map(|(sku_id, _)| *sku_id).collect();
+    let locked = levels::Entity::find()
+        .filter(levels::Column::SkuId.is_in(sku_ids))
+        .filter(levels::Column::WarehouseId.eq(request.warehouse_id))
+        .order_by_asc(levels::Column::SkuId)
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+
+    let mut by_sku: HashMap<Uuid, levels::Model> = locked
+        .into_iter()
+        .map(|level| (level.sku_id, level))
+        .collect();
+
+    let mut results = Vec::with_capacity(wanted.len());
+    for (sku_id, quantity) in &wanted {
+        let level = match by_sku.remove(sku_id) {
+            Some(existing) => {
+                let mut active: levels::ActiveModel = existing.clone().into();
+                active.quantity = Set(existing.quantity + *quantity);
+                active.version = Set(existing.version + 1);
+                active.updated_at = Set(Utc::now().naive_utc());
+                active.update(&txn).await?
+            }
+            None => {
+                levels::ActiveModel {
+                    sku_id: Set(*sku_id),
+                    warehouse_id: Set(request.warehouse_id),
+                    quantity: Set(*quantity),
+                    ..Default::default()
+                }
+                .insert(&txn)
+                .await?
+            }
+        };
+
+        transactions::ActiveModel {
+            transaction_number: Set(next_transaction_number("RET")),
+            transaction_type: Set("Return".to_string()),
+            sku_id: Set(*sku_id),
+            warehouse_id: Set(request.warehouse_id),
+            quantity: Set(*quantity),
+            reference_type: Set(Some(reference_type.clone())),
+            reference_id: Set(request.reference_id),
+            reference_number: Set(request.reference_number.clone()),
+            notes: Set(request
+                .notes
+                .clone()
+                .or_else(|| Some(request.reason.clone()))),
+            created_by: Set(created_by.clone()),
+            idempotency_key: Set(idempotency_key.clone()),
+            ..Default::default()
+        }
+        .insert(&txn)
+        .await?;
+
+        results.push(to_balance(&txn, level).await?);
     }
 
     txn.commit().await?;

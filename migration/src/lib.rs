@@ -19,6 +19,7 @@ pub mod m20240102_000002_hrm_constraints;
 pub mod m20240103_000001_create_users_table;
 pub mod m20240103_000002_create_document_sequences;
 pub mod m20240103_000003_inventory_level_foreign_keys;
+pub mod m20240103_000004_job_order_assignment;
 
 pub struct Migrator;
 
@@ -52,6 +53,7 @@ impl MigratorTrait for Migrator {
             // Atomic document numbering (PR/PO/GR) + missing stock foreign keys
             Box::new(m20240103_000002_create_document_sequences::Migration),
             Box::new(m20240103_000003_inventory_level_foreign_keys::Migration),
+            Box::new(m20240103_000004_job_order_assignment::Migration),
         ]
     }
 }

@@ -17,6 +17,10 @@ pub struct Model {
     pub status: String,
     #[sea_orm(column = "priority")]
     pub priority: i32,
+    #[sea_orm(column = "assignee_id")]
+    pub assignee_id: Option<Uuid>,
+    #[sea_orm(column = "due_date")]
+    pub due_date: Option<chrono::NaiveDate>,
     #[sea_orm(column = "created_at")]
     pub created_at: DateTimeUtc,
     #[sea_orm(column = "updated_at")]
