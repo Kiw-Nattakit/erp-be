@@ -11,7 +11,8 @@ use rust_decimal::prelude::ToPrimitive;
 use sea_orm::prelude::Decimal;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
+    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -337,20 +338,26 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
     async fn find_prs(
         &self,
         status: Option<PRStatus>,
-    ) -> Result<Vec<PurchaseRequisition>, RepositoryError> {
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<PurchaseRequisition>, i64), RepositoryError> {
         let mut query = prs::Entity::find();
         if let Some(status) = status {
             query = query.filter(prs::Column::Status.eq(status.as_str()));
         }
 
+        let total = query.clone().count(&self.db).await.map_err(map_db_err)? as i64;
+
         let headers = query
             .order_by_desc(prs::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
             .all(&self.db)
             .await
             .map_err(map_db_err)?;
 
         if headers.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), total));
         }
 
         let ids: Vec<Uuid> = headers.iter().map(|header| header.id).collect();
@@ -361,18 +368,21 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
             .await
             .map_err(map_db_err)?;
 
-        Ok(headers
-            .into_iter()
-            .map(|header| {
-                let mut own: Vec<pr_line_items::Model> = items
-                    .iter()
-                    .filter(|item| item.pr_id == header.id)
-                    .cloned()
-                    .collect();
-                own.sort_by_key(|item| item.created_at);
-                pr_to_domain(header, own)
-            })
-            .collect())
+        Ok((
+            headers
+                .into_iter()
+                .map(|header| {
+                    let mut own: Vec<pr_line_items::Model> = items
+                        .iter()
+                        .filter(|item| item.pr_id == header.id)
+                        .cloned()
+                        .collect();
+                    own.sort_by_key(|item| item.created_at);
+                    pr_to_domain(header, own)
+                })
+                .collect(),
+            total,
+        ))
     }
 
     // ----- PO -----
@@ -440,20 +450,26 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
     async fn find_pos(
         &self,
         status: Option<POStatus>,
-    ) -> Result<Vec<PurchaseOrder>, RepositoryError> {
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<PurchaseOrder>, i64), RepositoryError> {
         let mut query = pos::Entity::find();
         if let Some(status) = status {
             query = query.filter(pos::Column::Status.eq(status.as_str()));
         }
 
+        let total = query.clone().count(&self.db).await.map_err(map_db_err)? as i64;
+
         let headers = query
             .order_by_desc(pos::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
             .all(&self.db)
             .await
             .map_err(map_db_err)?;
 
         if headers.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), total));
         }
 
         let ids: Vec<Uuid> = headers.iter().map(|header| header.id).collect();
@@ -464,17 +480,20 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
             .await
             .map_err(map_db_err)?;
 
-        Ok(headers
-            .into_iter()
-            .map(|header| {
-                let own: Vec<po_line_items::Model> = items
-                    .iter()
-                    .filter(|item| item.po_id == header.id)
-                    .cloned()
-                    .collect();
-                po_to_domain(header, own)
-            })
-            .collect())
+        Ok((
+            headers
+                .into_iter()
+                .map(|header| {
+                    let own: Vec<po_line_items::Model> = items
+                        .iter()
+                        .filter(|item| item.po_id == header.id)
+                        .cloned()
+                        .collect();
+                    po_to_domain(header, own)
+                })
+                .collect(),
+            total,
+        ))
     }
 
     // ----- GR -----
@@ -543,7 +562,9 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
         &self,
         status: Option<GRStatus>,
         warehouse_id: Option<Uuid>,
-    ) -> Result<Vec<GoodsReceipt>, RepositoryError> {
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<GoodsReceipt>, i64), RepositoryError> {
         let mut query = grs::Entity::find();
         if let Some(status) = status {
             query = query.filter(grs::Column::Status.eq(status.as_str()));
@@ -552,14 +573,18 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
             query = query.filter(grs::Column::WarehouseId.eq(warehouse_id));
         }
 
+        let total = query.clone().count(&self.db).await.map_err(map_db_err)? as i64;
+
         let headers = query
             .order_by_desc(grs::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
             .all(&self.db)
             .await
             .map_err(map_db_err)?;
 
         if headers.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), total));
         }
 
         let ids: Vec<Uuid> = headers.iter().map(|header| header.id).collect();
@@ -570,17 +595,20 @@ impl PurchaseRepositoryTrait for PostgresPurchaseRepository {
             .await
             .map_err(map_db_err)?;
 
-        Ok(headers
-            .into_iter()
-            .map(|header| {
-                let own: Vec<gr_line_items::Model> = items
-                    .iter()
-                    .filter(|item| item.gr_id == header.id)
-                    .cloned()
-                    .collect();
-                gr_to_domain(header, own)
-            })
-            .collect())
+        Ok((
+            headers
+                .into_iter()
+                .map(|header| {
+                    let own: Vec<gr_line_items::Model> = items
+                        .iter()
+                        .filter(|item| item.gr_id == header.id)
+                        .cloned()
+                        .collect();
+                    gr_to_domain(header, own)
+                })
+                .collect(),
+            total,
+        ))
     }
 
     async fn next_document_number(

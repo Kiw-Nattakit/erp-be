@@ -1,6 +1,8 @@
 //! PostgreSQL Repository Implementation
 
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 use super::db::Entity;
@@ -42,14 +44,25 @@ impl PostgresDataCenterRepository {
         Ok(())
     }
 
-    pub async fn list(&self) -> Result<Vec<DataCenter>, RepositoryError> {
+    pub async fn list(
+        &self,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<DataCenter>, i64), RepositoryError> {
+        let total = Entity::find()
+            .count(&self.db)
+            .await
+            .map_err(RepositoryError::Database)? as i64;
+
         let results = Entity::find()
             .order_by_asc(super::db::entity::Column::Name)
+            .offset(offset)
+            .limit(limit)
             .all(&self.db)
             .await
             .map_err(RepositoryError::Database)?;
 
-        Ok(results.into_iter().map(model_to_domain).collect())
+        Ok((results.into_iter().map(model_to_domain).collect(), total))
     }
 }
 

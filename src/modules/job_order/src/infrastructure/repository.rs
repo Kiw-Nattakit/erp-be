@@ -1,7 +1,8 @@
 //! PostgreSQL Repository Implementation
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -116,19 +117,29 @@ impl PostgresJobOrderRepository {
     pub async fn list(
         &self,
         status: Option<JobOrderStatus>,
-    ) -> Result<Vec<JobOrder>, RepositoryError> {
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<JobOrder>, i64), RepositoryError> {
         let mut query = Entity::find();
         if let Some(status) = status {
             query = query.filter(super::db::entity::Column::Status.eq(status.as_str()));
         }
 
+        let total = query
+            .clone()
+            .count(&self.db)
+            .await
+            .map_err(RepositoryError::Database)? as i64;
+
         let results = query
             .order_by_desc(super::db::entity::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
             .all(&self.db)
             .await
             .map_err(RepositoryError::Database)?;
 
-        Ok(results.into_iter().map(model_to_domain).collect())
+        Ok((results.into_iter().map(model_to_domain).collect(), total))
     }
 }
 

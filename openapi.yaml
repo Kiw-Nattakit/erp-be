@@ -466,13 +466,7 @@ paths:
   /api/v1/purchase/requisitions:
     get:
       tags: [purchase]
-      summary: List purchase requisitions (bare array)
-      parameters:
-        - name: status
-          in: query
-          schema:
-            type: string
-            enum: [DRAFT, PENDING, APPROVED, REJECTED, CANCELLED]
+      summary: List purchase requisitions (paginated)
       responses:
         '200':
           description: Requisitions
@@ -551,21 +545,31 @@ paths:
   /api/v1/purchase/orders:
     get:
       tags: [purchase]
-      summary: List purchase orders (bare array)
+      summary: List purchase orders (paginated)
       parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
         - name: status
           in: query
           schema:
             type: string
             enum: [DRAFT, CONFIRMED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED]
+        - name: supplier_id
+          in: query
+          schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Orders
+          description: Orders (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/PurchaseOrder' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/PurchaseOrder' }
     post:
       tags: [purchase]
       summary: Create a purchase order
@@ -633,15 +637,26 @@ paths:
   /api/v1/purchase/receipts:
     get:
       tags: [purchase]
-      summary: List goods receipts (bare array)
+      summary: List goods receipts (paginated)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: warehouse_id
+          in: query
+          schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Receipts
+          description: Receipts (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/GoodsReceipt' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/GoodsReceipt' }
     post:
       tags: [purchase]
       summary: Receive goods
@@ -843,8 +858,10 @@ paths:
   /api/modules/hrm/leave-requests:
     get:
       tags: [hrm]
-      summary: My leave requests
+      summary: My leave requests (paginated)
       parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
         - name: status
           in: query
           schema:
@@ -856,12 +873,17 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Requests
+          description: Requests (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/LeaveRequest' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/LeaveRequest' }
     post:
       tags: [hrm]
       summary: Submit a leave request
@@ -999,19 +1021,26 @@ paths:
   /api/modules/hrm/notifications:
     get:
       tags: [hrm]
-      summary: My notifications
+      summary: My notifications (paginated)
       parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
         - name: unread_only
           in: query
           schema: { type: boolean, default: false }
       responses:
         '200':
-          description: Notifications
+          description: Notifications (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Notification' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Notification' }
 
   /api/modules/hrm/notifications/unread-count:
     get:
@@ -1049,8 +1078,10 @@ paths:
   /api/modules/job-orders:
     get:
       tags: [job-orders]
-      summary: List job orders (สร้างล่าสุดก่อน)
+      summary: List job orders (สร้างล่าสุดก่อน, แบ่งหน้า)
       parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
         - name: status
           in: query
           schema:
@@ -1058,12 +1089,17 @@ paths:
             enum: [pending, in_progress, completed, cancelled]
       responses:
         '200':
-          description: Job orders
+          description: Job orders (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/JobOrder' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/JobOrder' }
         '400':
           description: Unknown status value
     post:
@@ -1314,15 +1350,23 @@ paths:
   /api/modules/data-centers:
     get:
       tags: [data-centers]
-      summary: List data centers
+      summary: List data centers (paginated)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
       responses:
         '200':
-          description: Data centers
+          description: Data centers (paginated)
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/DataCenter' }
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/DataCenter' }
     post:
       tags: [data-centers]
       summary: Create a data center
@@ -1445,6 +1489,18 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    PageMeta:
+      type: object
+      description: |
+        envelope มาตรฐานของ list endpoint (`common::pagination::Page`)
+        — `page` เริ่มที่ 1, `page_size` clamp 1..100 (default 20)
+      required: [data, total, page, page_size, total_pages]
+      properties:
+        total: { type: integer, example: 42 }
+        page: { type: integer, example: 1 }
+        page_size: { type: integer, example: 20 }
+        total_pages: { type: integer, example: 3 }
+
     Error:
       type: object
       required: [error, code]

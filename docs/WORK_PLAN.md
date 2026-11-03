@@ -338,6 +338,37 @@ npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
 
 ---
 
+## 2.14 รอบที่ 13 — Pagination ให้ทุก list endpoint
+
+ก่อนรอบนี้: `warehouse/sku/supplier` และ `inventory` แบ่งหน้าอยู่แล้ว แต่
+`purchase` (PR/PO/GR), `job orders`, `data centers`, `transfers`,
+`HRM leave requests`, `HRM notifications` คืนรายการ **ทั้งหมด** ทุกครั้ง
+(เสี่ยงช้าทันทีที่ข้อมูลโต) และ `transfers` มีบั๊ก: คำนวณ page แล้วแต่ **ไม่ตัดข้อมูลจริง**
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| P1 | **`common::pagination`** | `src/common/src/pagination.rs` (ใหม่) | `PageQuery` (`?page&page_size`), `Pagination` (clamp 1..100, default 20, `offset/limit`), `Page<T>` envelope `{data,total,page,page_size,total_pages}` + `map()` + unit test 3 ตัว |
+| P2 | **purchase** | trait + repo + service + handler | `find_prs/find_pos/find_grs` รับ `(offset, limit)` และคืน `(rows, total)` (นับด้วย `PaginatorTrait::count`); response เป็น `Page<T>` |
+| P3 | **job orders** | repo + service + handler | `list(status, offset, limit)` → `Page<JobOrderResponse>` (ยังเติม `assignee_name`) |
+| P4 | **data centers** | repo + handler | `list(offset, limit)` → `Page<DataCenterResponse>` |
+| P5 | **transfers** | service | 🔴 แก้บั๊ก: เดิมคืนรายการทั้งหมดโดยไม่ skip/take → ตัดข้อมูลตาม page จริง |
+| P6 | **HRM** | trait + repo + service + handler | เพิ่ม `find_by_employee_paged`, `find_by_recipient_paged` → `Page<LeaveRequestResponse>` / `Page<NotificationResponse>` |
+| P7 | **frontend** | `api/*Service.ts`, hooks, 3 หน้า | service คืน `Page<T>`; `useJobOrders`/`useDataCenters`/`useLeave`/`usePurchase` เก็บ `data/total/page`; ตารางผูก pagination ฝั่ง server + `showTotal` |
+| P8 | **เอกสาร** | `docs/PROCESS_FLOW.md` §4/§7/§8, `openapi.yaml` | อธิบาย envelope กลาง + เพิ่ม `PageMeta` schema และแก้ list ทั้ง 7 เส้นเป็น paginated |
+
+**ผลตรวจรอบที่ 13**
+```bash
+cargo fmt --all -- --check   # clean
+cargo clippy -D warnings     # 0 warning
+cargo test --workspace       # 77 passed (+3 pagination tests)
+npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
+```
+
+> **breaking change**: response ของ list เปลี่ยนจาก array → `{data,total,...}`
+> (frontend ทั้งหมดอัปเดตตามแล้ว)
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash

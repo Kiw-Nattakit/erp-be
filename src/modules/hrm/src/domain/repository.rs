@@ -138,6 +138,15 @@ pub trait LeaveRequestRepository: Send + Sync {
         status: LeaveStatus,
     ) -> Result<Vec<LeaveRequest>, RepositoryError>;
 
+    /// ค้นหาแบบแบ่งหน้า (คืน (รายการ, ทั้งหมด))
+    async fn find_by_employee_paged(
+        &self,
+        employee_id: Uuid,
+        status: Option<LeaveStatus>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<LeaveRequest>, i64), RepositoryError>;
+
     async fn find_pending(&self) -> Result<Vec<LeaveRequest>, RepositoryError>;
 
     async fn find_by_date_range(
@@ -279,6 +288,15 @@ pub trait NotificationRepository: Send + Sync {
         &self,
         recipient_id: Uuid,
     ) -> Result<Vec<Notification>, RepositoryError>;
+
+    /// ค้นหาแบบแบ่งหน้า (คืน (รายการ, ทั้งหมด))
+    async fn find_by_recipient_paged(
+        &self,
+        recipient_id: Uuid,
+        unread_only: bool,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<Notification>, i64), RepositoryError>;
 
     async fn find_unread_by_recipient(
         &self,

@@ -115,14 +115,16 @@ pub async fn get_system_overview(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let job_orders = state
         .job_order_repo
-        .list(None)
+        .list(None, 0, 500)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .0;
     let data_centers = state
         .data_center_repo
-        .list()
+        .list(0, 500)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .0;
     let employees = state
         .hrm_repo
         .list()
@@ -179,9 +181,10 @@ pub async fn get_job_order_report(
 ) -> Result<Json<JobOrderReport>, StatusCode> {
     let orders = state
         .job_order_repo
-        .list(None)
+        .list(None, 0, 500)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .0;
     Ok(Json(JobOrderReport {
         total_orders: orders.len() as i32,
         orders: orders
@@ -201,9 +204,10 @@ pub async fn get_data_center_report(
 ) -> Result<Json<DataCenterReport>, StatusCode> {
     let data_centers = state
         .data_center_repo
-        .list()
+        .list(0, 500)
         .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .0;
     let total_cap: i32 = data_centers.iter().map(|dc| dc.capacity).sum();
     let total_use: i32 = data_centers.iter().map(|dc| dc.current_usage).sum();
     Ok(Json(DataCenterReport {

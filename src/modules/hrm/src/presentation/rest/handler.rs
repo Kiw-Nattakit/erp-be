@@ -24,6 +24,7 @@ use crate::application::{
     LeaveBalanceResponse, LeaveRequestResponse, LeaveService, NotificationResponse, RejectRequest,
     UnreadCountResponse, UpdateLeaveRequestDto, UpdateLeaveTypeDto,
 };
+use common::pagination::{Page, PageQuery};
 use common::RequestUser;
 
 use crate::domain::repository::EmployeeRepository;
@@ -62,6 +63,8 @@ pub struct EmployeeScopeQuery {
 pub struct ListRequestsQuery {
     pub employee_id: Option<Uuid>,
     pub status: Option<String>,
+    #[serde(flatten)]
+    pub page: PageQuery,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,6 +77,8 @@ pub struct NotificationQuery {
     pub recipient_id: Option<Uuid>,
     #[serde(default)]
     pub unread_only: bool,
+    #[serde(flatten)]
+    pub page: PageQuery,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -279,9 +284,9 @@ async fn list_my_leave_requests(
     Query(query): Query<ListRequestsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let employee_id = resolve_employee(&auth, &headers, query.employee_id).await?;
-    let requests: Vec<LeaveRequestResponse> = state
+    let requests: Page<LeaveRequestResponse> = state
         .leave_service
-        .list_requests(employee_id, query.status.as_deref())
+        .list_requests(employee_id, query.status.as_deref(), query.page)
         .await?;
     Ok(Json(requests))
 }
@@ -415,9 +420,9 @@ async fn list_notifications(
     Query(query): Query<NotificationQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let recipient_id = resolve_employee(&auth, &headers, query.recipient_id).await?;
-    let notifications: Vec<NotificationResponse> = state
+    let notifications: Page<NotificationResponse> = state
         .leave_service
-        .list_notifications(recipient_id, query.unread_only)
+        .list_notifications(recipient_id, query.unread_only, query.page)
         .await?;
     Ok(Json(notifications))
 }

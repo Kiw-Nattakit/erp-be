@@ -1,12 +1,13 @@
 //! REST API Handlers
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::get,
     Json, Router,
 };
+use common::pagination::{Page, PageQuery};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -47,15 +48,20 @@ pub struct CreateDataCenterBody {
 
 pub async fn list_data_centers(
     State(repo): State<AppState>,
-) -> Result<Json<Vec<DataCenterResponse>>, HandlerError> {
-    let dcs = repo
-        .list()
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Page<DataCenterResponse>>, HandlerError> {
+    let pagination = page.pagination();
+
+    let (dcs, total) = repo
+        .list(pagination.offset(), pagination.limit())
         .await
-        .map_err(|_| HandlerError::Internal)?
-        .iter()
-        .map(DataCenterResponse::from)
-        .collect();
-    Ok(Json(dcs))
+        .map_err(|_| HandlerError::Internal)?;
+
+    Ok(Json(Page::new(
+        dcs.iter().map(DataCenterResponse::from).collect(),
+        total,
+        pagination,
+    )))
 }
 
 pub async fn create_data_center(

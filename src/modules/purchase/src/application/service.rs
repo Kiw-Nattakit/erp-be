@@ -1,5 +1,6 @@
 //! Purchase Application Service
 
+use common::pagination::{Page, PageQuery};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -135,17 +136,24 @@ impl PurchaseService {
     pub async fn list_prs(
         &self,
         status: Option<String>,
-    ) -> Result<Vec<PurchaseRequisitionResponse>, DomainError> {
+        page: PageQuery,
+    ) -> Result<Page<PurchaseRequisitionResponse>, DomainError> {
+        let pagination = page.pagination();
         let pr_status = status.map(|s| PRStatus::from_str(&s));
-        let prs = self
+
+        let (prs, total) = self
             .repository
-            .find_prs(pr_status)
+            .find_prs(pr_status, pagination.offset(), pagination.limit())
             .await
             .map_err(DomainError::from)?;
-        Ok(prs
-            .into_iter()
-            .map(PurchaseRequisitionResponse::from)
-            .collect())
+
+        Ok(Page::new(
+            prs.into_iter()
+                .map(PurchaseRequisitionResponse::from)
+                .collect(),
+            total,
+            pagination,
+        ))
     }
 
     // PO Operations
@@ -225,20 +233,28 @@ impl PurchaseService {
         &self,
         status: Option<String>,
         supplier_id: Option<Uuid>,
-    ) -> Result<Vec<PurchaseOrderResponse>, DomainError> {
+        page: PageQuery,
+    ) -> Result<Page<PurchaseOrderResponse>, DomainError> {
+        let pagination = page.pagination();
         let status = status.map(|raw| POStatus::from_str(&raw));
-        let mut pos = self
+
+        let (mut pos, mut total) = self
             .repository
-            .find_pos(status)
+            .find_pos(status, pagination.offset(), pagination.limit())
             .await
             .map_err(DomainError::from)?;
 
-        // supplier filter ทำที่ service เพราะ trait ไม่ได้บังคับ (โกดัง/ผู้ขายมีไม่มาก)
+        // supplier filter ทำที่ service (ผู้ขายต่อใบมีไม่มาก) — ปรับ total ตามผลกรอง
         if let Some(supplier_id) = supplier_id {
             pos.retain(|po| po.supplier_id == Some(supplier_id));
+            total = pos.len() as i64;
         }
 
-        Ok(pos.into_iter().map(PurchaseOrderResponse::from).collect())
+        Ok(Page::new(
+            pos.into_iter().map(PurchaseOrderResponse::from).collect(),
+            total,
+            pagination,
+        ))
     }
 
     // GR Operations
@@ -380,12 +396,20 @@ impl PurchaseService {
     pub async fn list_grs(
         &self,
         warehouse_id: Option<Uuid>,
-    ) -> Result<Vec<GoodsReceiptResponse>, DomainError> {
-        let grs = self
+        page: PageQuery,
+    ) -> Result<Page<GoodsReceiptResponse>, DomainError> {
+        let pagination = page.pagination();
+
+        let (grs, total) = self
             .repository
-            .find_grs(None, warehouse_id)
+            .find_grs(None, warehouse_id, pagination.offset(), pagination.limit())
             .await
             .map_err(DomainError::from)?;
-        Ok(grs.into_iter().map(GoodsReceiptResponse::from).collect())
+
+        Ok(Page::new(
+            grs.into_iter().map(GoodsReceiptResponse::from).collect(),
+            total,
+            pagination,
+        ))
     }
 }

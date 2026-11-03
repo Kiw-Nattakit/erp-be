@@ -5,6 +5,7 @@
 
 use uuid::Uuid;
 
+use common::pagination::{Page, PageQuery};
 use inventory::application::stock_service::{
     self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError,
 };
@@ -102,7 +103,11 @@ impl JobOrderService {
         DomainError::ItemNotFound(error.to_string())
     }
 
-    pub async fn list(&self, status: Option<&str>) -> Result<Vec<JobOrderResponse>, DomainError> {
+    pub async fn list(
+        &self,
+        status: Option<&str>,
+        page: PageQuery,
+    ) -> Result<Page<JobOrderResponse>, DomainError> {
         let status = match status {
             Some(raw) => Some(JobOrderStatus::parse(raw).ok_or_else(|| {
                 DomainError::Validation(format!(
@@ -112,9 +117,18 @@ impl JobOrderService {
             None => None,
         };
 
-        let orders = self.repository.list(status).await.map_err(Self::repo_err)?;
+        let pagination = page.pagination();
+        let (orders, total) = self
+            .repository
+            .list(status, pagination.offset(), pagination.limit())
+            .await
+            .map_err(Self::repo_err)?;
 
-        Ok(orders.iter().map(JobOrderResponse::from).collect())
+        let mut responses: Vec<JobOrderResponse> =
+            orders.iter().map(JobOrderResponse::from).collect();
+        self.fill_assignee_names(&orders, &mut responses).await?;
+
+        Ok(Page::new(responses, total, pagination))
     }
 
     pub async fn get(&self, id: Uuid) -> Result<JobOrderResponse, DomainError> {

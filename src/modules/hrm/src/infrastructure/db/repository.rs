@@ -434,6 +434,36 @@ impl LeaveRequestRepository for PostgresLeaveRequestRepository {
         Ok(rows.into_iter().map(leave_request_to_domain).collect())
     }
 
+    async fn find_by_employee_paged(
+        &self,
+        employee_id: Uuid,
+        status: Option<LeaveStatus>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<LeaveRequest>, i64), RepositoryError> {
+        let mut query = leave_requests::Entity::find()
+            .filter(leave_requests::Column::EmployeeId.eq(employee_id));
+
+        if let Some(status) = status {
+            query = query.filter(leave_requests::Column::Status.eq(status.as_str()));
+        }
+
+        let total = query.clone().count(&self.db).await.map_err(db_err)? as i64;
+
+        let rows = query
+            .order_by_desc(leave_requests::Column::StartDate)
+            .offset(offset)
+            .limit(limit)
+            .all(&self.db)
+            .await
+            .map_err(db_err)?;
+
+        Ok((
+            rows.into_iter().map(leave_request_to_domain).collect(),
+            total,
+        ))
+    }
+
     async fn find_by_employee_status(
         &self,
         employee_id: Uuid,
@@ -952,6 +982,36 @@ impl NotificationRepository for PostgresNotificationRepository {
             .await
             .map_err(db_err)?;
         Ok(rows.into_iter().map(notification_to_domain).collect())
+    }
+
+    async fn find_by_recipient_paged(
+        &self,
+        recipient_id: Uuid,
+        unread_only: bool,
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<Notification>, i64), RepositoryError> {
+        let mut query = notifications::Entity::find()
+            .filter(notifications::Column::RecipientId.eq(recipient_id));
+
+        if unread_only {
+            query = query.filter(notifications::Column::IsRead.eq(false));
+        }
+
+        let total = query.clone().count(&self.db).await.map_err(db_err)? as i64;
+
+        let rows = query
+            .order_by_desc(notifications::Column::CreatedAt)
+            .offset(offset)
+            .limit(limit)
+            .all(&self.db)
+            .await
+            .map_err(db_err)?;
+
+        Ok((
+            rows.into_iter().map(notification_to_domain).collect(),
+            total,
+        ))
     }
 
     async fn find_unread_by_recipient(

@@ -147,12 +147,21 @@ impl TransferService {
             self.repository.find_all().await?
         };
 
+        // เดิมคำนวณ page/page_size แล้วคืนรายการทั้งหมด (ไม่ได้ตัดข้อมูลจริง)
         let total = transfers.len() as i64;
-        let page = query.page.unwrap_or(1);
-        let page_size = query.page_size.unwrap_or(100);
+        let pagination = query.page.pagination();
+        let start = pagination.offset() as usize;
+        let page_items: Vec<_> = transfers
+            .into_iter()
+            .skip(start)
+            .take(pagination.page_size as usize)
+            .collect();
 
         Ok(PaginatedTransferResponse::new(
-            transfers, total, page, page_size,
+            page_items,
+            total,
+            pagination.page as i64,
+            pagination.page_size as i64,
         ))
     }
 }

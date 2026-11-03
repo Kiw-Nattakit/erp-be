@@ -63,7 +63,7 @@ async fn list_prs(
     State(state): State<AppState>,
     Query(query): Query<ListPRsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let prs = state.service.list_prs(query.status).await?;
+    let prs = state.service.list_prs(query.status, query.page).await?;
     Ok(Json(prs))
 }
 
@@ -107,7 +107,7 @@ async fn list_pos(
 ) -> Result<impl IntoResponse, AppError> {
     let pos = state
         .service
-        .list_pos(query.status, query.supplier_id)
+        .list_pos(query.status, query.supplier_id, query.page)
         .await?;
     Ok(Json(pos))
 }
@@ -142,7 +142,10 @@ async fn list_grs(
     State(state): State<AppState>,
     Query(query): Query<ListGRsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let grs = state.service.list_grs(query.warehouse_id).await?;
+    let grs = state
+        .service
+        .list_grs(query.warehouse_id, query.page)
+        .await?;
     Ok(Json(grs))
 }
 

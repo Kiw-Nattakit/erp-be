@@ -73,8 +73,8 @@ pub struct UpdateTransferResponse {
 #[derive(Debug, serde::Deserialize)]
 pub struct ListTransfersQuery {
     pub status: Option<String>,
-    pub page: Option<i64>,
-    pub page_size: Option<i64>,
+    #[serde(flatten)]
+    pub page: common::pagination::PageQuery,
 }
 
 #[derive(Debug, Serialize)]

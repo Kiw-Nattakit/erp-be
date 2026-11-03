@@ -18,7 +18,9 @@ pub trait PurchaseRepository: Send + Sync {
     async fn find_prs(
         &self,
         status: Option<PRStatus>,
-    ) -> Result<Vec<PurchaseRequisition>, RepositoryError>;
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<PurchaseRequisition>, i64), RepositoryError>;
 
     // PO operations
     async fn save_po(&self, po: &PurchaseOrder) -> Result<(), RepositoryError>;
@@ -27,7 +29,9 @@ pub trait PurchaseRepository: Send + Sync {
     async fn find_pos(
         &self,
         status: Option<POStatus>,
-    ) -> Result<Vec<PurchaseOrder>, RepositoryError>;
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<PurchaseOrder>, i64), RepositoryError>;
 
     // GR operations
     async fn save_gr(&self, gr: &GoodsReceipt) -> Result<(), RepositoryError>;
@@ -37,7 +41,9 @@ pub trait PurchaseRepository: Send + Sync {
         &self,
         status: Option<GRStatus>,
         warehouse_id: Option<Uuid>,
-    ) -> Result<Vec<GoodsReceipt>, RepositoryError>;
+        offset: u64,
+        limit: u64,
+    ) -> Result<(Vec<GoodsReceipt>, i64), RepositoryError>;
 
     /// ออกเลขเอกสารถัดไปแบบ atomic ตาม (doc_type, วันที่)
     /// คืนค่าในรูปแบบ `{prefix}-{YYYYMMDD}-{ลำดับ 4 หลัก}`

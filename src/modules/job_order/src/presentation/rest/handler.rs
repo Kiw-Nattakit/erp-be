@@ -25,6 +25,7 @@ use crate::application::dto::{
 };
 use crate::application::JobOrderService;
 use crate::domain::DomainError;
+use common::pagination::{Page, PageQuery};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -78,6 +79,8 @@ impl IntoResponse for HandlerError {
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
     pub status: Option<String>,
+    #[serde(flatten)]
+    pub page: PageQuery,
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Option<String> {
@@ -100,8 +103,11 @@ fn actor(headers: &HeaderMap) -> String {
 pub async fn list_job_orders(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
-) -> Result<Json<Vec<JobOrderResponse>>, HandlerError> {
-    let orders = state.service.list(query.status.as_deref()).await?;
+) -> Result<Json<Page<JobOrderResponse>>, HandlerError> {
+    let orders = state
+        .service
+        .list(query.status.as_deref(), query.page)
+        .await?;
     Ok(Json(orders))
 }
 

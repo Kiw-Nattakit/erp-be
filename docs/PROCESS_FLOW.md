@@ -220,6 +220,16 @@ PostgreSQL: inventory_levels, inventory_transactions
 [กลับขึ้นไป] 201 → { inventory: {...}, message } → UI แสดง remaining + refetch ตาราง
 ```
 
+**List endpoint ทั้งหมดคืน envelope มาตรฐาน** (`common::pagination::Page`)
+
+```json
+{ "data": [ ... ], "total": 42, "page": 1, "page_size": 20, "total_pages": 3 }
+```
+
+- query ที่ใช้ได้ทุก list: `?page=1&page_size=20` (`page` เริ่มที่ 1, `page_size` clamp 1..100, default 20)
+- ฝั่ง Rust: `PageQuery` (flatten เข้า query struct เดิม) → `Pagination` → `.offset()` / `.limit()`
+- ฝั่ง UI: `api/*Service.ts` คืน `Page<T>` → hook เก็บ `data/total/page` แล้วผูกกับ `Table.pagination`
+
 **จุดที่คนแก้บ่อย**
 
 | ต้องการแก้อะไร | ไปที่ |
@@ -319,7 +329,8 @@ GET|PUT|DELETE /api/v1/warehouses/:id
 
 ```
 GET /api/v1/inventory?sku_id=&warehouse_id=&page=&page_size=
-  → InventoryBalanceDto[] : { inventory:{quantity,reserved,reorder,version}, sku_code, warehouse_code, ... }
+  → { data: InventoryBalanceDto[], total, page, page_size, total_pages }
+     โดยแต่ละแถว: { inventory:{quantity,reserved,reorder,version}, sku_code, warehouse_code, ... }
 
 GET /api/v1/inventory/transactions?sku_id=&warehouse_id=&transaction_type=&page=&page_size=
   → ledger (ใช้ transaction_type=Issue เพื่อดูเฉพาะการเบิกจ่าย)
@@ -386,6 +397,9 @@ flowchart LR
 ### 8.2 สร้าง PR
 
 ```
+GET  /api/v1/purchase/requisitions?status=&page=&page_size=
+  → { data, total, page, page_size, total_pages }     (เหมือน orders/receipts)
+
 POST /api/v1/purchase/requisitions
 { requester_id, requester_name, department?, notes?,
   line_items:[{sku_id, warehouse_id, requested_quantity, unit?, notes?}] }
@@ -852,5 +866,5 @@ npm run dev
 TOKEN=$(curl -s -X POST localhost:8080/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"admin123"}' | jq -r .token)
-curl -s localhost:8080/api/v1/inventory -H "Authorization: Bearer $TOKEN" | jq
+curl -s "localhost:8080/api/v1/inventory?page=1&page_size=20" -H "Authorization: Bearer $TOKEN" | jq '.total, .data[0]'
 ```

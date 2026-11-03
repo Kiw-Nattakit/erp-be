@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use chrono::{Datelike, Utc};
+use common::pagination::{Page, PageQuery};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -305,24 +306,29 @@ impl LeaveService {
         &self,
         employee_id: Uuid,
         status: Option<&str>,
-    ) -> Result<Vec<LeaveRequestResponse>, DomainError> {
-        let rows = match status {
-            Some(raw) => {
-                let status = crate::domain::value_objects::LeaveStatus::from_str(raw)
-                    .ok_or_else(|| DomainError::Validation(format!("Unknown status: {raw}")))?;
-                self.request_repo
-                    .find_by_employee_status(employee_id, status)
-                    .await
-            }
-            None => self.request_repo.find_by_employee(employee_id).await,
-        }
-        .map_err(Self::repo_err)?;
+        page: PageQuery,
+    ) -> Result<Page<LeaveRequestResponse>, DomainError> {
+        let status = match status {
+            Some(raw) => Some(
+                crate::domain::value_objects::LeaveStatus::from_str(raw)
+                    .ok_or_else(|| DomainError::Validation(format!("Unknown status: {raw}")))?,
+            ),
+            None => None,
+        };
+
+        let pagination = page.pagination();
+        let (rows, total) = self
+            .request_repo
+            .find_by_employee_paged(employee_id, status, pagination.offset(), pagination.limit())
+            .await
+            .map_err(Self::repo_err)?;
 
         let mut response = Vec::with_capacity(rows.len());
         for request in &rows {
             response.push(self.to_response(request).await);
         }
-        Ok(response)
+
+        Ok(Page::new(response, total, pagination))
     }
 
     pub async fn get_request(&self, id: Uuid) -> Result<LeaveRequestResponse, DomainError> {
@@ -685,17 +691,25 @@ impl LeaveService {
         &self,
         recipient_id: Uuid,
         unread_only: bool,
-    ) -> Result<Vec<NotificationResponse>, DomainError> {
-        let rows = if unread_only {
-            self.notification_repo
-                .find_unread_by_recipient(recipient_id)
-                .await
-        } else {
-            self.notification_repo.find_by_recipient(recipient_id).await
-        }
-        .map_err(Self::repo_err)?;
+        page: PageQuery,
+    ) -> Result<Page<NotificationResponse>, DomainError> {
+        let pagination = page.pagination();
+        let (rows, total) = self
+            .notification_repo
+            .find_by_recipient_paged(
+                recipient_id,
+                unread_only,
+                pagination.offset(),
+                pagination.limit(),
+            )
+            .await
+            .map_err(Self::repo_err)?;
 
-        Ok(rows.iter().map(NotificationResponse::from).collect())
+        Ok(Page::new(
+            rows.iter().map(NotificationResponse::from).collect(),
+            total,
+            pagination,
+        ))
     }
 
     pub async fn unread_count(&self, recipient_id: Uuid) -> Result<i64, DomainError> {
