@@ -1,138 +1,1066 @@
 openapi: 3.0.3
 info:
-  title: Central API
-  description: Modular Rust Backend with DDD Architecture
-  version: 0.1.0
+  title: ERP Central API
+  version: 1.0.0
+  description: |
+    Modular ERP backend (Rust + Axum + SeaORM + PostgreSQL).
+
+    ## Authentication
+    Every endpoint except `GET /health`, `GET /api` and `POST /api/auth/login`
+    requires a `Bearer` JWT: send `Authorization: Bearer <token>`.
+
+    Tokens are issued by `POST /api/auth/login` (credentials live in the
+    `users` table, PBKDF2-HMAC-SHA256 hashes) and carry `role` + `modules`.
+
+    ## Authorization
+    Each path group is owned by a module (`inventory`, `warehouse`, `sku`,
+    `supplier`, `purchase`, `hrm`, `job_order`, `data_center`). A caller needs
+    that module in the token, or `role=admin`. `role=readonly` may call `GET`
+    endpoints only.
+
+    ## Errors
+    Failures return `{ "error": "...", "code": "..." }`
+    (`401 UNAUTHORIZED` / `INVALID_TOKEN` / `TOKEN_EXPIRED`,
+    `403 MODULE_ACCESS_DENIED`, `404 NOT_FOUND`,
+    `409 CONFLICT` e.g. `INSUFFICIENT_BALANCE`, `OVERLAPPING_LEAVE`).
+  license:
+    name: Internal
+
 servers:
   - url: http://localhost:8080
-    description: Development server
+    description: Local development
+  - url: http://api:8080
+    description: docker-compose network
+
+tags:
+  - name: auth
+  - name: inventory-v1
+    description: Multi-warehouse stock (balance, ledger, adjust, transfer)
+  - name: master-data
+    description: Warehouses, SKUs, suppliers
+  - name: purchase
+    description: Purchase requisitions, orders, goods receipts
+  - name: transfers
+    description: Inter-warehouse transfer workflow
+  - name: hrm
+    description: Employees + leave management
+  - name: job-orders
+  - name: data-centers
+  - name: reports
+  - name: system
+
+security:
+  - bearerAuth: []
 
 paths:
+  # ---------------------------------------------------------------------------
+  # System
+  # ---------------------------------------------------------------------------
   /health:
     get:
-      summary: Health check
+      tags: [system]
+      summary: Liveness probe (public)
+      security: []
       responses:
         '200':
-          description: Service is healthy
+          description: Service is up
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  status:
-                    type: string
-                    example: healthy
-                  service:
-                    type: string
-                    example: central-api
+                  status: { type: string, example: healthy }
 
-  /api/inventory:
+  /api:
     get:
-      summary: List inventory items
-      parameters:
-        - name: warehouse_id
-          in: query
-          schema:
-            type: string
-            format: uuid
-        - name: limit
-          in: query
-          schema:
-            type: integer
-        - name: offset
-          in: query
-          schema:
-            type: integer
+      tags: [system]
+      summary: API metadata (public)
+      security: []
       responses:
         '200':
-          description: List of inventory items
+          description: Service name, version and available modules
+
+  # ---------------------------------------------------------------------------
+  # Auth
+  # ---------------------------------------------------------------------------
+  /api/auth/login:
     post:
-      summary: Create inventory item
+      tags: [auth]
+      summary: Exchange username/password for a JWT
+      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [sku, name, quantity, warehouse_id]
+              required: [username, password]
               properties:
-                sku:
-                  type: string
-                  example: "INV-001"
-                name:
-                  type: string
-                  example: "Widget A"
+                username: { type: string, example: admin }
+                password: { type: string, format: password, example: admin123 }
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '401':
+          description: Wrong credentials or inactive user
+
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: Current token identity
+      responses:
+        '200':
+          description: Decoded claims
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username: { type: string }
+                  role: { type: string }
+                  modules:
+                    type: array
+                    items: { type: string }
+                  employee_id: { type: string, format: uuid, nullable: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ---------------------------------------------------------------------------
+  # Inventory v1
+  # ---------------------------------------------------------------------------
+  /api/v1/inventory:
+    get:
+      tags: [inventory-v1]
+      summary: Stock on hand per (SKU, warehouse)
+      parameters:
+        - { $ref: '#/components/parameters/SkuId' }
+        - { $ref: '#/components/parameters/WarehouseId' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: Paginated balances
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginatedBalances' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/inventory/balance:
+    get:
+      tags: [inventory-v1]
+      summary: Alias of `/api/v1/inventory` (balance view)
+      responses:
+        '200': { description: Balances }
+
+  /api/v1/inventory/transactions:
+    get:
+      tags: [inventory-v1]
+      summary: Append-only stock ledger
+      parameters:
+        - { $ref: '#/components/parameters/SkuId' }
+        - { $ref: '#/components/parameters/WarehouseId' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: Paginated movements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginatedTransactions' }
+
+  /api/v1/inventory/adjust:
+    post:
+      tags: [inventory-v1]
+      summary: Signed manual adjustment (+in / -out)
+      description: |
+        Writes to `inventory_transactions` and updates `inventory_levels` inside a
+        DB transaction with `SELECT … FOR UPDATE`. Send `X-Idempotency-Key` to
+        make retries safe (the same key replays the previous result).
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku_id, warehouse_id, quantity, reason]
+              properties:
+                sku_id: { type: string, format: uuid }
+                warehouse_id: { type: string, format: uuid }
                 quantity:
-                  type: integer
+                  type: number
+                  description: Signed delta, e.g. `100` receives, `-50` issues
                   example: 100
-                warehouse_id:
+                reason: { type: string, example: cycle_count }
+                notes: { type: string, nullable: true }
+      responses:
+        '200':
+          description: Updated balance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InventoryBalance' }
+        '400':
+          description: Validation error (zero quantity, missing reason)
+        '409':
+          description: Would make stock negative
+
+  /api/v1/inventory/issue:
+    post:
+      tags: [inventory-v1]
+      summary: Consume stock (outbound / เบิกจ่าย)
+      description: |
+        `quantity` is always positive; the API posts the matching negative delta
+        as a dedicated `Issue` ledger entry linked to the reference document.
+        Same row locks, negative-stock guard and idempotency as `/adjust`.
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku_id, warehouse_id, quantity, reason]
+              properties:
+                sku_id: { type: string, format: uuid }
+                warehouse_id: { type: string, format: uuid }
+                quantity: { type: number, minimum: 0.0001, example: 10 }
+                reason: { type: string, example: production }
+                reference_type:
                   type: string
-                  format: uuid
+                  nullable: true
+                  example: JOB_ORDER
+                reference_id: { type: string, format: uuid, nullable: true }
+                reference_number: { type: string, nullable: true, example: JO-2026-001 }
+                notes: { type: string, nullable: true }
       responses:
         '201':
-          description: Item created
-        '400':
-          description: Validation error
+          description: Issued; returns the remaining balance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InventoryBalance' }
+        '409': { description: Insufficient stock }
 
-  /api/inventory/{id}:
+  /api/v1/inventory/transfer:
+    post:
+      tags: [inventory-v1]
+      summary: Move stock between two warehouses
+      description: Locks both warehouse rows in `warehouse_id` order to avoid deadlocks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_warehouse_id, to_warehouse_id, items]
+              properties:
+                from_warehouse_id: { type: string, format: uuid }
+                to_warehouse_id: { type: string, format: uuid }
+                notes: { type: string, nullable: true }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, quantity]
+                    properties:
+                      sku_id: { type: string, format: uuid }
+                      quantity: { type: number }
+      responses:
+        '200': { description: Transfer applied }
+        '409': { description: Insufficient stock in the source warehouse }
+
+  # ---------------------------------------------------------------------------
+  # Master data
+  # ---------------------------------------------------------------------------
+  /api/v1/warehouses:
     get:
-      summary: Get inventory item
+      tags: [master-data]
+      summary: List warehouses (paginated)
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: active_only
+          in: query
+          schema: { type: boolean, default: true }
       responses:
         '200':
-          description: Inventory item
-        '404':
-          description: Not found
-    patch:
-      summary: Update inventory item
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+          description: Paginated warehouses
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginatedWarehouses' }
+    post:
+      tags: [master-data]
+      summary: Create a warehouse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WarehouseCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  warehouse: { $ref: '#/components/schemas/Warehouse' }
+        '409': { description: Duplicate code }
+
+  /api/v1/warehouses/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [master-data]
+      summary: Get one warehouse
       responses:
         '200':
-          description: Item updated
+          description: Warehouse
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Warehouse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [master-data]
+      summary: Update a warehouse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WarehouseUpdate' }
+      responses:
+        '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
-      summary: Delete inventory item
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+      tags: [master-data]
+      summary: Delete a warehouse
       responses:
-        '204':
-          description: Item deleted
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/job-orders:
+  /api/v1/skus:
     get:
-      summary: List job orders
+      tags: [master-data]
+      summary: List SKUs (paginated)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - name: active_only
+          in: query
+          schema: { type: boolean, default: true }
+      responses:
+        '200':
+          description: Paginated SKUs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginatedSkus' }
+    post:
+      tags: [master-data]
+      summary: Create a SKU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SkuCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sku: { $ref: '#/components/schemas/Sku' }
+
+  /api/v1/skus/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [master-data]
+      summary: Get one SKU
+      responses:
+        '200':
+          description: SKU
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sku' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [master-data]
+      summary: Update a SKU
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [master-data]
+      summary: Delete a SKU
+      responses:
+        '204': { description: Deleted }
+
+  /api/v1/suppliers:
+    get:
+      tags: [master-data]
+      summary: List suppliers (paginated)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: Paginated suppliers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginatedSuppliers' }
+    post:
+      tags: [master-data]
+      summary: Create a supplier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupplierCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  supplier: { $ref: '#/components/schemas/Supplier' }
+
+  /api/v1/suppliers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [master-data]
+      summary: Get one supplier
+      responses:
+        '200':
+          description: Supplier
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Supplier' }
+    put:
+      tags: [master-data]
+      summary: Update a supplier
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [master-data]
+      summary: Delete a supplier
+      responses:
+        '204': { description: Deleted }
+
+  # ---------------------------------------------------------------------------
+  # Purchase
+  # ---------------------------------------------------------------------------
+  /api/v1/purchase/requisitions:
+    get:
+      tags: [purchase]
+      summary: List purchase requisitions (bare array)
       parameters:
         - name: status
           in: query
           schema:
             type: string
-            enum: [pending, in_progress, completed, cancelled]
-        - name: assigned_to
+            enum: [DRAFT, PENDING, APPROVED, REJECTED, CANCELLED]
+      responses:
+        '200':
+          description: Requisitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PurchaseRequisition' }
+    post:
+      tags: [purchase]
+      summary: Create a purchase requisition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requester_id, requester_name, line_items]
+              properties:
+                requester_id: { type: string }
+                requester_name: { type: string }
+                department: { type: string, nullable: true }
+                notes: { type: string, nullable: true }
+                line_items:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/PRLineItemInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseRequisition' }
+
+  /api/v1/purchase/requisitions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [purchase]
+      summary: Get one requisition
+      responses:
+        '200':
+          description: Requisition
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseRequisition' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/purchase/requisitions/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [purchase]
+      summary: Approve a requisition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approver_id]
+              properties:
+                approver_id: { type: string }
+      responses:
+        '200': { description: Approved }
+
+  /api/v1/purchase/requisitions/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [purchase]
+      summary: Reject a requisition
+      responses:
+        '200': { description: Rejected }
+
+  /api/v1/purchase/orders:
+    get:
+      tags: [purchase]
+      summary: List purchase orders (bare array)
+      parameters:
+        - name: status
           in: query
           schema:
             type: string
-            format: uuid
+            enum: [DRAFT, CONFIRMED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED]
       responses:
         '200':
-          description: List of job orders
+          description: Orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PurchaseOrder' }
     post:
-      summary: Create job order
+      tags: [purchase]
+      summary: Create a purchase order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [supplier_name, warehouse_id, order_date, line_items]
+              properties:
+                pr_id: { type: string, format: uuid, nullable: true }
+                supplier_id: { type: string, format: uuid, nullable: true }
+                supplier_name: { type: string }
+                supplier_contact: { type: string, nullable: true }
+                warehouse_id: { type: string, format: uuid }
+                order_date: { type: string, format: date }
+                expected_delivery_date: { type: string, format: date, nullable: true }
+                notes: { type: string, nullable: true }
+                line_items:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/POLineItemInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
+
+  /api/v1/purchase/orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [purchase]
+      summary: Get one purchase order
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrder' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/purchase/orders/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [purchase]
+      summary: Change purchase order status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [DRAFT, CONFIRMED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED]
+      responses:
+        '200': { description: Updated }
+
+  /api/v1/purchase/receipts:
+    get:
+      tags: [purchase]
+      summary: List goods receipts (bare array)
+      responses:
+        '200':
+          description: Receipts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GoodsReceipt' }
+    post:
+      tags: [purchase]
+      summary: Receive goods
+      description: |
+        Persists the receipt, **posts every line to the stock ledger**
+        (`inventory_levels` + `inventory_transactions`, idempotent per
+        `<gr_number>:<sku_id>`) and rolls the quantities into the referenced
+        purchase order (`PARTIALLY_RECEIVED` / `RECEIVED`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, received_by, line_items]
+              properties:
+                po_id: { type: string, format: uuid, nullable: true }
+                warehouse_id: { type: string, format: uuid }
+                received_by: { type: string }
+                notes: { type: string, nullable: true }
+                line_items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sku_id, received_quantity]
+                    properties:
+                      sku_id: { type: string, format: uuid }
+                      received_quantity: { type: integer, minimum: 1 }
+                      unit: { type: string, nullable: true }
+                      condition_notes: { type: string, nullable: true }
+      responses:
+        '201':
+          description: Created + stock posted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GoodsReceipt' }
+
+  /api/v1/purchase/receipts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [purchase]
+      summary: Get one goods receipt
+      responses:
+        '200':
+          description: Receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GoodsReceipt' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------------------
+  # Transfers
+  # ---------------------------------------------------------------------------
+  /api/v1/transfers:
+    get:
+      tags: [transfers]
+      summary: List inter-warehouse transfers
+      responses:
+        '200': { description: Transfers }
+    post:
+      tags: [transfers]
+      summary: Create a transfer request
+      responses:
+        '201': { description: Created }
+
+  /api/v1/transfers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [transfers]
+      summary: Get one transfer
+      responses:
+        '200': { description: Transfer }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/transfers/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [transfers]
+      summary: Approve a transfer
+      responses:
+        '200': { description: Approved }
+
+  /api/v1/transfers/{id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [transfers]
+      summary: Mark a transfer as completed
+      responses:
+        '200': { description: Completed }
+
+  /api/v1/transfers/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [transfers]
+      summary: Cancel a transfer
+      responses:
+        '200': { description: Cancelled }
+
+  # ---------------------------------------------------------------------------
+  # HRM
+  # ---------------------------------------------------------------------------
+  /api/modules/hrm/employees:
+    get:
+      tags: [hrm]
+      summary: Active employees (approver pickers)
+      responses:
+        '200':
+          description: Employees
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Employee' }
+
+  /api/modules/hrm/leave-types:
+    get:
+      tags: [hrm]
+      summary: List leave types
+      parameters:
+        - name: active_only
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Leave types
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LeaveType' }
+    post:
+      tags: [hrm]
+      summary: Create a leave type
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeaveTypeCreate' }
+      responses:
+        '201': { description: Created }
+
+  /api/modules/hrm/leave-types/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [hrm]
+      summary: Get a leave type
+      responses:
+        '200': { description: Leave type }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [hrm]
+      summary: Update a leave type
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [hrm]
+      summary: Deactivate a leave type (soft delete)
+      responses:
+        '204': { description: Deactivated }
+
+  /api/modules/hrm/leave-balances:
+    get:
+      tags: [hrm]
+      summary: My leave balances
+      description: Employee comes from the token (`employee_id` claim).
+      parameters:
+        - name: year
+          in: query
+          schema: { type: integer, example: 2026 }
+      responses:
+        '200':
+          description: Balances
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LeaveBalance' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/modules/hrm/leave-balances/{employee_id}:
+    parameters:
+      - name: employee_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [hrm]
+      summary: Leave balances of a specific employee
+      responses:
+        '200': { description: Balances }
+
+  /api/modules/hrm/leave-requests:
+    get:
+      tags: [hrm]
+      summary: My leave requests
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+        - name: employee_id
+          in: query
+          description: Only honoured for `admin` (acts on behalf)
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LeaveRequest' }
+    post:
+      tags: [hrm]
+      summary: Submit a leave request
+      description: |
+        Validates the notice period, max consecutive days and overlap, reserves
+        `pending_days` in the balance, and creates the approval rows from the
+        employee's approval chain (or `assigned_person_id` as a single-level
+        fallback).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [leave_type_id, start_date, end_date, total_days]
+              properties:
+                leave_type_id: { type: string, format: uuid }
+                start_date: { type: string, format: date }
+                end_date: { type: string, format: date }
+                total_days: { type: number, example: 1 }
+                reason: { type: string, nullable: true }
+                contact_phone: { type: string, nullable: true }
+                contact_email: { type: string, nullable: true }
+                assigned_person_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201':
+          description: Created (status PENDING)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeaveRequest' }
+        '400': { description: Validation error / no approval chain configured }
+        '409': { description: OVERLAPPING_LEAVE / INSUFFICIENT_BALANCE }
+
+  /api/modules/hrm/leave-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [hrm]
+      summary: Get a leave request
+      responses:
+        '200': { description: Request }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [hrm]
+      summary: Update a pending leave request (owner only)
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [hrm]
+      summary: Cancel a pending leave request (owner only)
+      responses:
+        '200': { description: Cancelled }
+
+  /api/modules/hrm/approvals/pending:
+    get:
+      tags: [hrm]
+      summary: Approvals waiting for me
+      parameters:
+        - name: approver_id
+          in: query
+          description: Only honoured for `admin`
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Pending approvals with request details
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApprovalWithDetails' }
+
+  /api/modules/hrm/approvals/history:
+    get:
+      tags: [hrm]
+      summary: Approvals I already decided
+      responses:
+        '200':
+          description: History
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApprovalWithDetails' }
+
+  /api/modules/hrm/approvals/{request_id}/approve:
+    parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [hrm]
+      summary: Approve one level
+      description: |
+        Moves `pending_days` → `used_days`; when the last level approves the
+        request becomes `APPROVED` and the employee gets a notification.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comments: { type: string, nullable: true }
+      responses:
+        '200':
+          description: APPROVED or PARTIALLY_APPROVED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalResult' }
+        '404': { description: APPROVAL_NOT_FOUND }
+
+  /api/modules/hrm/approvals/{request_id}/reject:
+    parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [hrm]
+      summary: Reject the request (releases the pending days)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                comments: { type: string, nullable: true }
+      responses:
+        '200': { description: REJECTED }
+
+  /api/modules/hrm/notifications:
+    get:
+      tags: [hrm]
+      summary: My notifications
+      parameters:
+        - name: unread_only
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Notification' }
+
+  /api/modules/hrm/notifications/unread-count:
+    get:
+      tags: [hrm]
+      summary: Number of unread notifications
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer, example: 3 }
+
+  /api/modules/hrm/notifications/{id}/read:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [hrm]
+      summary: Mark one notification as read
+      responses:
+        '200': { description: Updated notification }
+
+  /api/modules/hrm/notifications/read-all:
+    put:
+      tags: [hrm]
+      summary: Mark every notification as read
+      responses:
+        '204': { description: Done }
+
+  # ---------------------------------------------------------------------------
+  # Job orders
+  # ---------------------------------------------------------------------------
+  /api/modules/job-orders:
+    get:
+      tags: [job-orders]
+      summary: List job orders
+      responses:
+        '200':
+          description: Job orders
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JobOrder' }
+    post:
+      tags: [job-orders]
+      summary: Create a job order
       requestBody:
         required: true
         content:
@@ -141,39 +1069,53 @@ paths:
               type: object
               required: [order_number, title, priority]
               properties:
-                order_number:
-                  type: string
-                  example: "JO-001"
-                title:
-                  type: string
-                  example: "Fix bug #123"
-                description:
-                  type: string
+                order_number: { type: string, example: JO-2026-001 }
+                title: { type: string }
                 priority:
                   type: integer
                   minimum: 0
                   maximum: 3
-                  example: 2
-                due_date:
-                  type: string
-                  format: date-time
+                  description: 0=Low, 1=Normal, 2=High, 3=Critical
       responses:
         '201':
-          description: Job order created
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobOrder' }
 
-  /api/data-centers:
+  /api/modules/job-orders/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
     get:
+      tags: [job-orders]
+      summary: Get a job order
+      responses:
+        '200': { description: Job order }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [job-orders]
+      summary: Delete a job order
+      responses:
+        '204': { description: Deleted }
+
+  # ---------------------------------------------------------------------------
+  # Data centers
+  # ---------------------------------------------------------------------------
+  /api/modules/data-centers:
+    get:
+      tags: [data-centers]
       summary: List data centers
-      parameters:
-        - name: location
-          in: query
-          schema:
-            type: string
       responses:
         '200':
-          description: List of data centers
+          description: Data centers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DataCenter' }
     post:
-      summary: Create data center
+      tags: [data-centers]
+      summary: Create a data center
       requestBody:
         required: true
         content:
@@ -182,103 +1124,543 @@ paths:
               type: object
               required: [name, location, capacity]
               properties:
-                name:
-                  type: string
-                  example: "DC-1"
-                location:
-                  type: string
-                  example: "Building A"
-                capacity:
-                  type: integer
-                  example: 100
+                name: { type: string, example: DC-BKK-01 }
+                location: { type: string, example: Bangkok }
+                capacity: { type: integer, minimum: 1 }
       responses:
         '201':
-          description: Data center created
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataCenter' }
+
+  /api/modules/data-centers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [data-centers]
+      summary: Get a data center
+      responses:
+        '200': { description: Data center }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [data-centers]
+      summary: Delete a data center
+      responses:
+        '204': { description: Deleted }
+
+  # ---------------------------------------------------------------------------
+  # Reports
+  # ---------------------------------------------------------------------------
+  /api/reports/system-overview:
+    get:
+      tags: [reports]
+      summary: Aggregated counters for the dashboard
+      responses:
+        '200': { description: Overview }
+
+  /api/reports/inventory:
+    get:
+      tags: [reports]
+      summary: Inventory report
+      responses:
+        '200': { description: Report }
+
+  /api/reports/job-orders:
+    get:
+      tags: [reports]
+      summary: Job order report
+      responses:
+        '200': { description: Report }
+
+  /api/reports/data-centers:
+    get:
+      tags: [reports]
+      summary: Data center report
+      responses:
+        '200': { description: Report }
+
+  /api/reports/hrm:
+    get:
+      tags: [reports]
+      summary: HRM report
+      responses:
+        '200': { description: Report }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SkuId:
+      name: sku_id
+      in: query
+      schema: { type: string, format: uuid }
+    WarehouseId:
+      name: warehouse_id
+      in: query
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  responses:
+    Unauthorized:
+      description: Missing / invalid / expired token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Role has no access to this module (or no employee bound)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
   schemas:
-    InventoryItem:
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string }
+        code: { type: string, example: MODULE_ACCESS_DENIED }
+        details: { type: string, nullable: true }
+
+    LoginResponse:
       type: object
       properties:
-        id:
+        token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 86400 }
+        username: { type: string }
+        role: { type: string, enum: [admin, manager, readonly] }
+        modules:
+          type: array
+          items: { type: string }
+        employee_id: { type: string, format: uuid, nullable: true }
+
+    PaginatedBalances:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/InventoryBalance' }
+        total: { type: integer }
+
+    InventoryBalance:
+      type: object
+      properties:
+        inventory:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            sku_id: { type: string, format: uuid }
+            warehouse_id: { type: string, format: uuid }
+            quantity: { type: number }
+            reserved_quantity: { type: number }
+            reorder_point: { type: number }
+            version: { type: integer }
+        sku_code: { type: string }
+        sku_name: { type: string }
+        warehouse_code: { type: string }
+        warehouse_name: { type: string }
+
+    PaginatedTransactions:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              transaction_number: { type: string }
+              transaction_type: { type: string }
+              sku_id: { type: string, format: uuid }
+              warehouse_id: { type: string, format: uuid }
+              quantity: { type: number }
+              reference_type: { type: string, nullable: true }
+              reference_id: { type: string, format: uuid, nullable: true }
+              reference_number: { type: string, nullable: true }
+              notes: { type: string, nullable: true }
+              created_by: { type: string }
+              created_at: { type: string, format: date-time }
+        total: { type: integer }
+
+    Warehouse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        address: { type: string, nullable: true }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    WarehouseCreate:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string, example: WH-BKK }
+        name: { type: string }
+        address: { type: string, nullable: true }
+        is_active: { type: boolean, default: true }
+
+    WarehouseUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        address: { type: string, nullable: true }
+        is_active: { type: boolean }
+
+    PaginatedWarehouses:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Warehouse' }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    Sku:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sku_code: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        unit: { type: string, example: PCS }
+        category: { type: string, nullable: true }
+        reorder_point: { type: number }
+        safety_stock: { type: number }
+        is_active: { type: boolean }
+
+    SkuCreate:
+      type: object
+      required: [sku_code, name, unit]
+      properties:
+        sku_code: { type: string, example: SKU-CAP-100 }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        unit: { type: string, example: PCS }
+        category: { type: string, nullable: true }
+        reorder_point: { type: number, default: 0 }
+        safety_stock: { type: number, default: 0 }
+
+    PaginatedSkus:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Sku' }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    Supplier:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        supplier_code: { type: string }
+        name: { type: string }
+        contact_person: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        phone: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        tax_id: { type: string, nullable: true }
+        payment_terms: { type: string, nullable: true }
+        is_active: { type: boolean }
+
+    SupplierCreate:
+      type: object
+      required: [supplier_code, name]
+      properties:
+        supplier_code: { type: string, example: SUP-001 }
+        name: { type: string }
+        contact_person: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        phone: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        tax_id: { type: string, nullable: true }
+        payment_terms: { type: string, nullable: true }
+
+    PaginatedSuppliers:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Supplier' }
+        total: { type: integer }
+
+    PRLineItemInput:
+      type: object
+      required: [sku_id, warehouse_id, requested_quantity]
+      properties:
+        sku_id: { type: string, format: uuid }
+        warehouse_id: { type: string, format: uuid }
+        requested_quantity: { type: integer, minimum: 1 }
+        unit: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+
+    PurchaseRequisition:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        pr_number: { type: string, example: PR-20261103-0001 }
+        requester_id: { type: string }
+        requester_name: { type: string }
+        department: { type: string, nullable: true }
+        status:
           type: string
-          format: uuid
-        sku:
+          enum: [DRAFT, PENDING, APPROVED, REJECTED, CANCELLED]
+        line_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              sku_id: { type: string, format: uuid }
+              warehouse_id: { type: string, format: uuid }
+              requested_quantity: { type: number }
+              unit: { type: string }
+              notes: { type: string, nullable: true }
+        requested_at: { type: string, format: date-time }
+        approved_at: { type: string, format: date-time, nullable: true }
+        approved_by: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+
+    POLineItemInput:
+      type: object
+      required: [sku_id, ordered_quantity, unit_price]
+      properties:
+        sku_id: { type: string, format: uuid }
+        ordered_quantity: { type: integer, minimum: 1 }
+        unit_price: { type: integer, minimum: 0 }
+        unit: { type: string, nullable: true }
+
+    PurchaseOrder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        po_number: { type: string, example: PO-20261103-0001 }
+        pr_id: { type: string, format: uuid, nullable: true }
+        supplier_id: { type: string, format: uuid, nullable: true }
+        supplier_name: { type: string }
+        supplier_contact: { type: string, nullable: true }
+        warehouse_id: { type: string, format: uuid }
+        status:
           type: string
-        name:
+          enum: [DRAFT, CONFIRMED, PARTIALLY_RECEIVED, RECEIVED, CANCELLED]
+        order_date: { type: string, format: date }
+        expected_delivery_date: { type: string, format: date, nullable: true }
+        received_at: { type: string, format: date-time, nullable: true }
+        total_amount: { type: integer }
+        line_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              sku_id: { type: string, format: uuid }
+              ordered_quantity: { type: number }
+              received_quantity: { type: number }
+              unit_price: { type: number }
+              unit: { type: string }
+        notes: { type: string, nullable: true }
+
+    GoodsReceipt:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        gr_number: { type: string, example: GR-20261103-0001 }
+        po_id: { type: string, format: uuid, nullable: true }
+        warehouse_id: { type: string, format: uuid }
+        received_by: { type: string }
+        received_at: { type: string, format: date-time }
+        status:
           type: string
-        quantity:
-          type: integer
-        warehouse_id:
+          enum: [PENDING, RECEIVED, INSPECTED, REJECTED]
+        line_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              sku_id: { type: string, format: uuid }
+              received_quantity: { type: number }
+              unit: { type: string }
+              condition_notes: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+
+    Employee:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        employee_number: { type: string }
+        first_name: { type: string }
+        last_name: { type: string }
+        full_name: { type: string }
+        email: { type: string }
+        department: { type: string }
+        position: { type: string }
+        status: { type: string }
+        hire_date: { type: string, format: date-time }
+
+    LeaveType:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: ANNUAL }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        default_days: { type: integer }
+        is_paid: { type: boolean }
+        is_active: { type: boolean }
+        requires_approval: { type: boolean }
+        min_days_notice: { type: integer }
+        max_consecutive_days: { type: integer, nullable: true }
+        carry_forward: { type: boolean }
+        max_carry_forward_days: { type: integer, nullable: true }
+        approval_levels: { type: integer }
+
+    LeaveTypeCreate:
+      type: object
+      required: [code, name, default_days]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        default_days: { type: integer, minimum: 0 }
+        is_paid: { type: boolean, default: true }
+        requires_approval: { type: boolean, default: true }
+        min_days_notice: { type: integer, default: 0 }
+        max_consecutive_days: { type: integer, nullable: true }
+        carry_forward: { type: boolean, default: false }
+        max_carry_forward_days: { type: integer, nullable: true }
+        approval_levels: { type: integer, default: 1 }
+
+    LeaveBalance:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        employee_id: { type: string, format: uuid }
+        leave_type_id: { type: string, format: uuid }
+        leave_type_name: { type: string }
+        leave_type_code: { type: string }
+        year: { type: integer }
+        entitled_days: { type: string, example: '10' }
+        used_days: { type: string, example: '2' }
+        pending_days: { type: string, example: '1' }
+        carried_forward_days: { type: string, example: '0' }
+        available_days: { type: string, example: '7' }
+        used_percentage: { type: string, example: '20.0' }
+
+    LeaveRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        employee_id: { type: string, format: uuid }
+        employee_name: { type: string }
+        leave_type_id: { type: string, format: uuid }
+        leave_type_name: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        total_days: { type: string, example: '2' }
+        reason: { type: string, nullable: true }
+        status:
           type: string
-          format: uuid
-        created_at:
+          enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+        rejection_reason: { type: string, nullable: true }
+        contact_phone: { type: string, nullable: true }
+        contact_email: { type: string, nullable: true }
+        assigned_person_id: { type: string, format: uuid, nullable: true }
+        submitted_at: { type: string, format: date-time }
+        processed_at: { type: string, format: date-time, nullable: true }
+        processed_by: { type: string, format: uuid, nullable: true }
+
+    ApprovalWithDetails:
+      type: object
+      properties:
+        approval_id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        level: { type: integer }
+        status:
           type: string
-          format: date-time
-        updated_at:
+          enum: [PENDING, APPROVED, REJECTED]
+        approver_id: { type: string, format: uuid }
+        approver_name: { type: string }
+        employee_id: { type: string, format: uuid }
+        employee_name: { type: string }
+        leave_type_name: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        total_days: { type: string }
+        reason: { type: string, nullable: true }
+        submitted_at: { type: string, format: date-time }
+        decision_at: { type: string, format: date-time, nullable: true }
+        comments: { type: string, nullable: true }
+
+    ApprovalResult:
+      type: object
+      properties:
+        request_id: { type: string, format: uuid }
+        status: { type: string, example: APPROVED }
+        message: { type: string }
+        processed_at: { type: string, format: date-time, nullable: true }
+
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        recipient_id: { type: string, format: uuid }
+        sender_id: { type: string, format: uuid, nullable: true }
+        notification_type:
           type: string
-          format: date-time
+          example: APPROVAL_REQUIRED
+        title: { type: string }
+        message: { type: string }
+        reference_type: { type: string, nullable: true }
+        reference_id: { type: string, format: uuid, nullable: true }
+        is_read: { type: boolean }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
 
     JobOrder:
       type: object
       properties:
-        id:
-          type: string
-          format: uuid
-        order_number:
-          type: string
-        title:
-          type: string
-        description:
-          type: string
+        id: { type: string, format: uuid }
+        order_number: { type: string }
+        title: { type: string }
         status:
           type: string
           enum: [pending, in_progress, completed, cancelled]
-        priority:
-          type: integer
-        assigned_to:
-          type: string
-          format: uuid
-        due_date:
-          type: string
-          format: date-time
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
+        priority: { type: integer, minimum: 0, maximum: 3 }
 
     DataCenter:
       type: object
       properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        location:
-          type: string
-        capacity:
-          type: integer
-        current_usage:
-          type: integer
-        usage_percentage:
-          type: number
-        status:
-          type: string
-          enum: [active, maintenance, decommissioned]
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-
-    Error:
-      type: object
-      properties:
-        error:
-          type: string
-        code:
-          type: integer
+        id: { type: string, format: uuid }
+        name: { type: string }
+        location: { type: string }
+        capacity: { type: integer }
+        current_usage: { type: integer }
+        usage_percentage: { type: number }
