@@ -18,6 +18,11 @@ info:
     that module in the token, or `role=admin`. `role=readonly` may call `GET`
     endpoints only.
 
+    Two path groups use dedicated guards (`src/auth.rs`):
+    * `/api/reports/*` (`_reports`): any authenticated caller with at least one
+      module, plus `admin` / `readonly`.
+    * `/api/users/*` (`_users`): `role=admin` only.
+
     ## Errors
     Failures return `{ "error": "...", "code": "..." }`
     (`401 UNAUTHORIZED` / `INVALID_TOKEN` / `TOKEN_EXPIRED`,
@@ -47,6 +52,8 @@ tags:
   - name: job-orders
   - name: data-centers
   - name: reports
+  - name: users
+    description: Application users + module permissions (admin only)
   - name: system
 
 security:
@@ -1441,6 +1448,150 @@ paths:
       responses:
         '200': { description: Report }
 
+  # ---------------------------------------------------------------------------
+  # Users & permissions (admin only)
+  # ---------------------------------------------------------------------------
+  /api/users:
+    get:
+      tags: [users]
+      summary: List users (paged)
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: search
+          in: query
+          description: Substring match on username
+          schema: { type: string }
+        - name: active_only
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: '`{ data, total, page, page_size, total_pages }`'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/User' }
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  total_pages: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [users]
+      summary: Create a user (password is hashed with PBKDF2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, role]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 50 }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [admin, manager, user, readonly] }
+                modules:
+                  type: array
+                  items: { $ref: '#/components/schemas/ModuleKey' }
+                employee_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { description: 'Validation error (`VALIDATION_ERROR` / `INVALID_PASSWORD` / ...)' }
+        '409':
+          description: '`DUPLICATE_USERNAME`'
+
+  /api/users/meta:
+    get:
+      tags: [users]
+      summary: Supported roles and module keys (for building the UI)
+      responses:
+        '200':
+          description: '`{ roles: [...], modules: [{ key, label }] }`'
+
+  /api/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [users]
+      summary: Get one user
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [users]
+      summary: Replace role / modules / status
+      description: |
+        `admin` may not remove their own administrator role or deactivate
+        their own account (`409 CANNOT_MODIFY_SELF`), and the last active
+        administrator cannot be demoted (`409 LAST_ADMIN`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [admin, manager, user, readonly] }
+                modules:
+                  type: array
+                  items: { $ref: '#/components/schemas/ModuleKey' }
+                employee_id: { type: string, format: uuid, nullable: true }
+                is_active: { type: boolean, default: true }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { description: 'Validation error (`VALIDATION_ERROR` / `INVALID_PASSWORD` / ...)' }
+        '409':
+          description: '`LAST_ADMIN` / `CANNOT_MODIFY_SELF`'
+    delete:
+      tags: [users]
+      summary: Deactivate a user (soft delete)
+      responses:
+        '200': { description: Deactivated }
+        '409':
+          description: '`LAST_ADMIN` / `CANNOT_MODIFY_SELF`'
+
+  /api/users/{id}/password:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [users]
+      summary: Set a new password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 8 }
+      responses:
+        '200': { description: Password updated }
+        '400': { description: 'Validation error (`VALIDATION_ERROR` / `INVALID_PASSWORD` / ...)' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1489,6 +1640,26 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    ModuleKey:
+      type: string
+      enum: [inventory, purchase, supplier, warehouse, sku, hrm, job_order, data_center]
+
+    User:
+      type: object
+      description: บัญชีผู้ใช้ + สิทธิ์ระดับ module (ไม่ส่ง `password_hash` ออกมา)
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [admin, manager, user, readonly] }
+        modules:
+          type: array
+          items: { $ref: '#/components/schemas/ModuleKey' }
+        employee_id: { type: string, format: uuid, nullable: true }
+        is_active: { type: boolean }
+        last_login_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
     PageMeta:
       type: object
       description: |

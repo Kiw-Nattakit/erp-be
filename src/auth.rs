@@ -248,6 +248,12 @@ pub async fn require_auth(
     }
 }
 
+/// module สมมติสำหรับรายงาน: อนุญาตถ้ามี module ใดก็ได้ หรือเป็น admin/readonly
+pub const REPORTS_MODULE: &str = "_reports";
+
+/// บัญชีผู้ใช้/สิทธิ์ (`/api/users`) — admin เท่านั้น
+pub const USERS_MODULE: &str = "_users";
+
 /// Map a request path to the module that owns it.
 ///
 /// Returns `None` for endpoints that any authenticated user may call.
@@ -269,6 +275,12 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
     if path.starts_with("/api/v1/inventory") || path.starts_with("/api/v1/transfers") {
         return Some("inventory");
     }
+    // legacy CRUD ของ inventory (mounted ที่ /api/modules/inventory) — ต้อง
+    // guard ด้วย module เดียวกับ /api/v1/inventory ไม่อย่างนั้นจะกลายเป็น
+    // ช่องทางเขียนข้อมูลโดยไม่ต้องมีสิทธิ์
+    if path.starts_with("/api/modules/inventory") || path.starts_with("/api/v1/inventory") {
+        return Some("inventory");
+    }
     if path.starts_with("/api/modules/hrm") {
         return Some("hrm");
     }
@@ -278,8 +290,14 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
     if path.starts_with("/api/modules/data-centers") {
         return Some("data_center");
     }
+    // รายงานสรุปข้าม module (คลัง/ใบงาน/ศูนย์ข้อมูล/HRM) — ใช้ guard พิเศษใน
+    // `require_module` แทนการผูกรวมกับ module เดียว
     if path.starts_with("/api/reports") {
-        return Some("inventory");
+        return Some(REPORTS_MODULE);
+    }
+    // จัดการผู้ใช้/สิทธิ์ — admin เท่านั้น (ดู guard พิเศษใน `require_module`)
+    if path.starts_with("/api/users") {
+        return Some(USERS_MODULE);
     }
     None
 }
@@ -305,6 +323,30 @@ pub async fn require_module(request: Request<Body>, next: Next) -> Response {
             "Authentication context missing",
         );
     };
+
+    if module == USERS_MODULE {
+        // จัดการบัญชี/สิทธิ์เป็นงานของผู้ดูแลระบบเท่านั้น
+        if claims.is_admin() {
+            return next.run(request).await;
+        }
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "MODULE_ACCESS_DENIED",
+            "Only administrators may manage users",
+        );
+    }
+
+    if module == REPORTS_MODULE {
+        // รายงานเป็นข้อมูลสรุป: ให้ผ่านถ้ามีสิทธิ์อย่างน้อย 1 module
+        if claims.is_admin() || claims.is_readonly() || !claims.modules.is_empty() {
+            return next.run(request).await;
+        }
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "MODULE_ACCESS_DENIED",
+            "This role has no access to reports",
+        );
+    }
 
     if claims.can_access(module) {
         return next.run(request).await;
@@ -382,6 +424,37 @@ mod tests {
         .unwrap();
         let claims = validate_token(&token, TEST_SECRET).unwrap();
         assert_eq!(claims.employee_id, Some(employee_id));
+    }
+
+    #[test]
+    fn test_reports_guard() {
+        let manager = Claims::new("u", "manager", vec!["hrm".to_string()], vec![], 24);
+        assert_eq!(module_for_path("/api/reports/hrm"), Some(REPORTS_MODULE));
+        assert!(!manager.modules.is_empty());
+
+        let empty = Claims::new("u", "user", vec![], vec![], 24);
+        assert!(empty.modules.is_empty());
+    }
+
+    #[test]
+    fn test_legacy_inventory_path_is_guarded() {
+        // เดิม path นี้ไม่ถูกแมป → require_module ปล่อยผ่าน (เขียนได้โดยไม่มีสิทธิ์)
+        assert_eq!(module_for_path("/api/modules/inventory"), Some("inventory"));
+        assert_eq!(
+            module_for_path("/api/modules/inventory/items/123"),
+            Some("inventory")
+        );
+    }
+
+    #[test]
+    fn test_users_path_is_admin_only_module() {
+        assert_eq!(module_for_path("/api/users"), Some(USERS_MODULE));
+        assert_eq!(module_for_path("/api/users/meta"), Some(USERS_MODULE));
+
+        let manager = Claims::new("u", "manager", vec!["hrm".to_string()], vec![], 24);
+        assert!(!manager.is_admin());
+        let admin = Claims::new("a", "admin", vec![], vec![], 24);
+        assert!(admin.is_admin());
     }
 
     #[test]

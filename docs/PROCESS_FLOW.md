@@ -153,6 +153,12 @@ npm run dev          # http://localhost:5173 (VITE_API_URL=http://localhost:8080
 
 ### 3.6 เปลี่ยนรหัสผ่าน / เพิ่ม user
 
+**ทางปกติ: หน้า UI** — login เป็น `admin` → เมนู **"ผู้ใช้และสิทธิ์"** (`/users`)
+สร้างบัญชี / แก้ role+modules / ตั้งรหัสผ่านใหม่ / ปิดใช้งาน ได้ทั้งหมด
+(เรียก `/api/users` ซึ่ง guard ด้วย `role=admin` เท่านั้น)
+
+**ทาง CLI** (กรณีฉุกเฉิน/ยังไม่มี admin):
+
 ```bash
 cd rust-backend
 cargo run --bin hash-password -- 'MyNewStrongPassword'     # ได้ pbkdf2-sha256$...
@@ -274,11 +280,19 @@ require_auth (middleware)
    │
 require_module (middleware)
    ├─ path → module (purchase / inventory / hrm / job_order / data_center / warehouse / sku / supplier)
+   │    • /api/v1/inventory  และ  /api/modules/inventory  → module "inventory" (ทั้งคู่)
+   ├─ path ไม่ถูกแมป → ผ่าน (เฉพาะ endpoint ที่ล็อกอินแล้วก็พอ เช่น /api/auth/me)
+   ├─ module = "_users" (/api/users/*)  → admin เท่านั้น, นอกนั้น 403
+   ├─ module = "_reports" (/api/reports/*) → admin / readonly / มี module ใดก็ได้
    ├─ admin            → ผ่านทุก module
    ├─ modules มีค่านั้น → ผ่าน
    ├─ role=readonly + method=GET → ผ่าน
    └─ นอกนั้น → 403 MODULE_ACCESS_DENIED
 ```
+
+> ⚠️ บทเรียน: `/api/modules/inventory` (legacy CRUD) เคยไม่ถูกแมปใน `module_for_path()`
+> → ผู้ใช้ที่ไม่มีสิทธิ์ก็เรียก POST/DELETE ได้ ตอนนี้แมปแล้วและมี unit test
+> (`test_legacy_inventory_path_is_guarded`) — **เพิ่ม route ใหม่ต้องเพิ่ม mapping ด้วยเสมอ**
 
 ### 5.3 HRM รู้ว่า "ฉันคือพนักงานคนไหน"
 
@@ -289,7 +303,48 @@ RequestUser.employee_id (จาก token)
    └─ ไม่มี + ไม่ใช่ admin → 403 NOT_AUTHORIZED (ไม่อนุญาตให้เดา "พนักงานคนแรก")
 ```
 
-### 5.4 เริ่มงานกับ auth ยังไง
+### 5.4 Permission 2 ชั้น (module ที่ API + page/action ที่ UI)
+
+**ชั้นที่ 1 — API (บังคับจริง)**: `src/auth.rs` → `require_module`
+
+```
+users.modules (JSON) ──login──> Claims.modules ──> can_access(module)
+                                     │
+                       admin ผ่านหมด · readonly GET ได้ทุก module
+```
+
+**ชั้นที่ 2 — UI (แค่ประสบการณ์ใช้งาน ไม่ใช่ security)**
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `components/shared/PermissionProvider.tsx` | ยิง `GET /api/auth/me` ครั้งเดียวต่อ session, cache ลง localStorage, ให้ค่า `isAdmin / isReadonly / canWrite / canAccess` |
+| `hooks/usePermission.ts` | hook อ่านค่าข้างบน (ไม่มี provider → fallback = อ่านอย่างเดียว) |
+| `components/shared/RequireModule.tsx` | guard ระดับ route: `<RequireModule module="hrm">` / `<RequireModule adminOnly>` → 403 Result แทนการปล่อยให้หน้าว่าง |
+| `usePermission().canWrite` | ซ่อนปุ่มเขียน (readonly เห็นข้อมูลแต่ไม่มีปุ่ม) — ซ่อนแค่ UI, backend ยังกัน 403 |
+
+```
+canAccess(module) = isAdmin || isReadonly || modules.includes(module)
+canWrite          = ยังโหลดไม่เสร็จ? false : role !== 'readonly'
+```
+
+**หน้าจัดการผู้ใช้** (admin): `/users` → `components/Users/UsersPage.tsx` →
+`/api/users` (module crate `src/modules/users/`)
+
+```
+GET    /api/users            list (+ page/search/active_only)
+GET    /api/users/meta       roles + module keys ให้ UI สร้างตัวเลือก
+POST   /api/users            สร้างบัญชี (hash PBKDF2 ฝั่ง server)
+PUT    /api/users/:id        แทนที่ role/modules/is_active
+PUT    /api/users/:id/password
+DELETE /api/users/:id        ปิดใช้งาน (soft delete)
+```
+
+กติกาที่ service บังคับ (ไม่ใช่แค่ซ่อนปุ่ม):
+- ห้ามปิดบัญชี/ถอดสิทธิ์ admin ของตัวเอง → `409 CANNOT_MODIFY_SELF`
+- ต้องเหลือ admin ที่ active ≥ 1 คน → `409 LAST_ADMIN`
+- role ต้องอยู่ใน `admin|manager|user|readonly`, module ต้องอยู่ใน `KNOWN_MODULES` → `400`
+
+### 5.5 เริ่มงานกับ auth ยังไง
 
 1. อ่าน `src/auth.rs` (ทั้งไฟล์ ~380 บรรทัด) — Claims, middleware, `module_for_path`
 2. ถ้าจะเพิ่ม module ใหม่: เพิ่มใน `Claims.modules` ตอน login (มาจาก `users.modules` แล้ว) + เพิ่ม mapping ใน `module_for_path()`
@@ -686,7 +741,7 @@ GET    /:id , DELETE /:id
 ```
 UI: `components/DataCenter/DataCenter.tsx` (การ์ดสรุปความจุ + progress bar ต่อแถว)
 
-### 10.3 Reports (`/api/reports/*`, module guard = `inventory`)
+### 10.3 Reports (`/api/reports/*`, guard พิเศษ = `_reports`)
 
 ```
 GET /system-overview | /inventory | /job-orders | /data-centers | /hrm

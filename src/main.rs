@@ -10,7 +10,6 @@
 mod auth;
 mod config;
 mod orchestrator;
-mod users;
 
 use axum::{
     extract::{Extension, State},
@@ -70,11 +69,14 @@ use transfer::infrastructure::PostgresTransferRepository;
 use transfer::presentation::create_router as transfer_router;
 use transfer::TransferService;
 
+use users::infrastructure::PostgresUserRepository;
+use users::presentation::create_router as users_router;
+use users::UsersService;
+
 use auth::{
     create_token_with_employee, require_auth, require_module, AuthState as AuthMidState, AuthUser,
 };
 use orchestrator::create_router as report_router;
-use orchestrator::AppState as ReportState;
 
 #[derive(serde::Deserialize)]
 struct LoginRequest {
@@ -229,13 +231,12 @@ async fn main() -> anyhow::Result<()> {
     let transfer_routes = transfer_router(transfer_service);
     let inventory_v1_routes = inventory_v1_router(db.clone());
 
-    let report_state = ReportState {
-        inventory_repo,
-        job_order_repo,
-        data_center_repo,
-        hrm_repo: hrm_employee_repo.clone(),
-    };
-    let report_routes = report_router(report_state);
+    let report_routes = report_router(db.clone());
+
+    let users_service = std::sync::Arc::new(UsersService::new(std::sync::Arc::new(
+        PostgresUserRepository::new(db.clone()),
+    )));
+    let users_routes = users_router(users_service);
 
     // Build CORS layer from config
     let cors_origins: Vec<&str> = config
@@ -315,6 +316,8 @@ async fn main() -> anyhow::Result<()> {
         .nest("/api/v1/transfers", transfer_routes)
         .nest("/api/v1/inventory", inventory_v1_routes)
         .nest("/api/reports", report_routes)
+        // จัดการผู้ใช้/สิทธิ์ — admin เท่านั้น (guard ใน auth::require_module)
+        .nest("/api/users", users_routes)
         .layer(middleware::from_fn(require_module))
         .layer(middleware::from_fn_with_state(auth_state, require_auth));
 

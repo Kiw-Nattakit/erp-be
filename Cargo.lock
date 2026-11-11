@@ -406,6 +406,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "transfer",
+ "users",
  "uuid",
  "warehouse",
 ]
@@ -3604,6 +3605,24 @@ name = "urlencoding"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
+
+[[package]]
+name = "users"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "common",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tower 0.4.13",
+ "tower-http",
+ "uuid",
+]
 
 [[package]]
 name = "utf8_iter"

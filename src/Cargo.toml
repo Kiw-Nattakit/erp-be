@@ -52,3 +52,4 @@ sku = { path = "./modules/sku" }
 supplier = { path = "./modules/supplier" }
 purchase = { path = "./modules/purchase" }
 transfer = { path = "./modules/transfer" }
+users = { path = "./modules/users" }

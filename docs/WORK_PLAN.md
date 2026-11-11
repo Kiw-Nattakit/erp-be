@@ -367,6 +367,42 @@ npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน
 > **breaking change**: response ของ list เปลี่ยนจาก array → `{data,total,...}`
 > (frontend ทั้งหมดอัปเดตตามแล้ว)
 
+## 2.15 รอบที่ 14 — Permission: ปิดรูรั่ว module guard + หน้าจัดการผู้ใช้/สิทธิ์
+
+ก่อนรอบนี้: API guard ทำงานเป็นส่วนใหญ่ แต่ **`/api/modules/inventory` ไม่ถูกแมป**
+ใน `module_for_path()` → ผู้ใช้ที่ไม่มี module ไหนเลยก็ POST/DELETE ข้อมูลได้
+และไม่มีทางจัดการสิทธิ์ผู้ใช้เลย (ต้อง `UPDATE users SET modules` ใน psql)
+ฝั่ง UI ซ่อนแค่เมนู — พิมพ์ URL ตรงก็เข้าหน้านั้นได้ และ `readonly` ยังเห็นปุ่มเขียนครบ
+
+| # | งาน | ไฟล์ | รายละเอียด |
+|---|---|---|---|
+| PM1 | **ปิดรูรั่ว legacy inventory** | `src/auth.rs` | `/api/modules/inventory` (+`/api/v1/inventory`) → module `inventory`; เพิ่ม unit test `test_legacy_inventory_path_is_guarded` |
+| PM2 | **guard พิเศษ `_users`** | `src/auth.rs` | `/api/users/*` → admin เท่านั้น (`403 MODULE_ACCESS_DENIED`), outside admin ไม่ผ่านแม้มี module อื่น |
+| PM3 | **module crate `users`** | `src/modules/users/` (ใหม่ 11 ไฟล์) | DDD ครบ 4 ชั้นตาม pattern warehouse: domain (`User`, `KNOWN_MODULES`, `KNOWN_ROLES`, repository trait) · application (`UsersService`, commands/queries/DTO + `Page<T>`) · infrastructure (`PostgresUserRepository`, entity `users`) · presentation (REST `/api/users`) |
+| PM4 | **กติกาธุรกิจของสิทธิ์** | `application/service.rs` | ห้ามถอด admin/ปิดบัญชีตัวเอง (`CANNOT_MODIFY_SELF`) · ต้องเหลือ active admin ≥ 1 (`LAST_ADMIN`) · validate role/module · hash รหัสผ่านด้วย `common::password` |
+| PM5 | **ย้าย `src/users.rs` เข้า module** | `src/users.rs` (ลบ) → `modules/users/.../db/mod.rs` | login ใช้ `users::find_active_by_username` / `touch_last_login` จาก crate ใหม่ (signature เดิม, `main.rs` แทบไม่เปลี่ยน) |
+| PM6 | **`/api/users` mount** | `src/main.rs`, `src/Cargo.toml`, `Cargo.toml` | nest `/api/users` ใน protected routes + เพิ่ม workspace member |
+| PM7 | **PermissionProvider** | `components/shared/{PermissionProvider.tsx,permissionContext.ts}`, `hooks/usePermission.ts` | ยิง `/api/auth/me` ครั้งเดียวต่อ session (dedupe promise), cache ลง localStorage, ให้ `isAdmin/isReadonly/canWrite/canAccess` |
+| PM8 | **guard ระดับ route** | `components/shared/RequireModule.tsx`, `App.tsx` | ทุกหน้า module ถูกห่อ `<RequireModule module=...>`; `/users` = `adminOnly`; หน้าไม่มีสิทธิ์เห็น `403 Result` ไม่ใช่หน้าว่าง |
+| PM9 | **เมนูตามสิทธิ์จริง** | `layout/AppLayout.tsx` | ใช้ `usePermission()` แทนการอ่าน localStorage เอง, เพิ่มเมนู "ผู้ใช้และสิทธิ์" (admin), `/reports` ปลด module ที่ผิด (`inventory` → ไม่ผูก module) |
+| PM10 | **ซ่อนปุ่มเขียนเมื่อ readonly** | `Inventory{List,Balance}`, `Inbound`, `Outbound`, `JobOrder`, `DataCenter`, `Hrm`, `MasterData/{SKU,Warehouse}` | `const { canWrite } = usePermission()` + ซ่อนปุ่ม/คอลัมน์ action (backend ยังกัน 403 อีกชั้น) |
+| PM11 | **หน้าจัดการผู้ใช้** | `components/Users/UsersPage.tsx`, `hooks/useUsers.ts`, `api/userService.ts` | ตาราง+ค้นหา+กรองสถานะ, สร้างผู้ใช้ (role/modules), แก้สิทธิ์, ตั้งรหัสผ่านใหม่, ปิดใช้งาน; แสดง error code จาก backend (`LAST_ADMIN`, `CANNOT_MODIFY_SELF`) |
+| PM12 | **เอกสาร** | `docs/PROCESS_FLOW.md` §5.2/§5.4/§3.6/§10.3, `openapi.yaml` | แผนภาพ guard ใหม่ + section permission 2 ชั้น, users 5 path + schema `User`/`ModuleKey` (57→62 path) |
+
+**ผลตรวจรอบที่ 14**
+```bash
+cargo fmt --all -- --check   # clean
+cargo clippy -D warnings     # 0 warning
+cargo test --workspace       # 87 passed (+9: users entity/dto + auth guard)
+npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน (53s)
+```
+
+**ยังค้าง (ต้องมี DB/คนตัดสินใจ)**
+- smoke test จริงของ `/api/users` (sandbox ไม่มี PostgreSQL/Docker) — ต้องรัน
+  `smoke_auth.sh` + ยิง `/api/users` ด้วยบัญชี `admin` และบัญชี `inv_mgr` (ต้องได้ 403)
+- `employee_id` ยังผูกจาก UI ไม่ได้ (ต้องมี employee picker) — ปัจจุบันแก้ผ่าน API/seed
+- หน้า `/reports` ยังเป็น placeholder (P2.1) แม้ `reportService.ts` พร้อมแล้ว
+
 ---
 
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
@@ -409,6 +445,9 @@ npm run build                                                                # �
 | **Frontend: HRM (leave)** | ✅ **ต่อ API จริงแล้ว** (รอบ 5): ยอดวันลา / คำขอลา / รออนุมัติ / ประวัติ / แจ้งเตือน |
 | **Frontend: JobOrder / DataCenter** | ✅ **ต่อ API จริงแล้ว** (รอบ 6) + **วงจรสถานะครบ** (รอบ 10): create → start → complete/cancel, edit |
 | **Frontend: Reports** | ⏳ ยังเป็น placeholder (เลื่อนไว้ตามที่ตกลง) |
+| **Frontend: Permission (page/action)** | ✅ **รอบ 14**: `PermissionProvider` + `RequireModule` ครอบทุก route, `canWrite` ซ่อนปุ่มเขียน, เมนูมาจาก `usePermission()` |
+| **Frontend/Backend: จัดการผู้ใช้** | ✅ **รอบ 14**: `/api/users` (admin only) + หน้า `/users` — role/modules/password/ปิดใช้งาน |
+| **Backend: module guard** | ✅ **รอบ 14**: ปิดรูรั่ว `/api/modules/inventory`, เพิ่ม `_users` (admin only), `_reports` |
 
 ---
 
@@ -474,7 +513,8 @@ P0.1 (ต้องมี DB) → P2.1 (Reports, เห็นผลเร็ว) 
 7. **Purchase numbering** — `generate_*_number()` ใช้ `rand` → โอกาสชนกันแล้วได้ 500 จาก unique constraint: เปลี่ยนเป็น DB sequence ต่อเดือน / `MAX(number)+1` ใน transaction ดี?
 8. **HRM identity** — ก่อนมี auth middleware (P1.2) ผมใช้ header `X-Employee-Id` + fallback พนักงาน active คนแรก: ยอมรับได้ชั่วคราวหรือให้บังคับ header อย่างเดียว (403 ถ้าไม่ส่ง)?
 9. **หลักการหักวันลา** — ตอนสร้างคำขอจะ reserve เป็น `pending_days` ทันที: ถ้าองค์กรต้องการหักเฉพาะตอนอนุมัติ ต้องเปลี่ยน flow
-10. **`reports` module** — `/api/reports/*` ถูก guard ด้วย module `inventory` อยู่: ต้องมี module `reports` แยก หรือให้ทุก role ที่มี module ใดก็ได้อ่านได้?
+10. ~~**`reports` module**~~ — ✅ **ตัดสินแล้ว (รอบ 14)**: ใช้ module พิเศษ `_reports` = admin/readonly/ใครมี module ใดก็ได้อ่านได้ (ไม่ผูกกับ `inventory` อีก)
+11. **`/api/users` scope** — ✅ **ตัดสินแล้ว (รอบ 14)**: admin เท่านั้น (`_users` guard) + service กัน last-admin/self-modify; ยังไม่มี granular permission ระดับ action (เช่น "แก้ได้แต่ลบไม่ได้") — ถ้าต้องการต้องออกแบบ permission table เพิ่ม
 
 ---
 

@@ -12,5 +12,6 @@ members = [
     "src/modules/supplier",
     "src/modules/purchase",
     "src/modules/transfer",
+    "src/modules/users",
     "src",
 ]
