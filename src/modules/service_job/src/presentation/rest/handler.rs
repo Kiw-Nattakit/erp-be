@@ -14,7 +14,7 @@ use axum::{
     Json, Router,
 };
 use common::auth_context::RequestUser;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::application::dto::*;
@@ -83,6 +83,11 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
         .route("/job-orders/stats", get(stats))
         .route("/job-orders/calendar", get(calendar))
         .route("/job-orders/tree", get(tree))
+        .route("/job-orders/notifications", get(list_notifications))
+        .route(
+            "/job-orders/notifications/:notification_id/read",
+            post(mark_notification_read),
+        )
         .route("/job-orders/:id", get(get_job).put(update_job))
         // Calendar drag & drop (§10.2)
         .route("/job-orders/:id/schedule", put(schedule_job))
@@ -144,6 +149,15 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
             get(list_contacts).post(create_contact),
         )
         .route("/vessels/:id/contacts/:contact_id", delete(delete_contact))
+        // ทะเบียนอุปกรณ์บนเรือ (แทน old_equipment)
+        .route(
+            "/vessels/:id/equipment",
+            get(list_vessel_equipment).post(add_vessel_equipment),
+        )
+        .route(
+            "/vessels/:id/equipment/:equipment_id",
+            delete(delete_vessel_equipment),
+        )
         .route(
             "/vessels/:id/suspensions",
             get(list_suspensions).post(create_suspension),
@@ -430,6 +444,80 @@ async fn add_waiver(
         StatusCode::CREATED,
         Json(state.service.add_waiver(id, cmd, &actor.username).await?),
     ))
+}
+
+// ============================================================= notifications
+
+#[derive(Debug, Deserialize, Default)]
+struct NotificationQuery {
+    unread_only: Option<bool>,
+    limit: Option<i64>,
+}
+
+async fn list_notifications(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Query(query): Query<NotificationQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(
+        state
+            .service
+            .job_notifications(
+                &actor.username,
+                query.unread_only.unwrap_or(false),
+                query.limit,
+            )
+            .await?,
+    ))
+}
+
+async fn mark_notification_read(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path(notification_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    state
+        .service
+        .mark_notification_read(notification_id, &actor.username)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ======================================================= vessel equipment
+
+async fn list_vessel_equipment(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.vessel_equipment(id).await?))
+}
+
+async fn add_vessel_equipment(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<VesselEquipmentInput>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .service
+                .add_vessel_equipment(id, cmd, &actor.username)
+                .await?,
+        ),
+    ))
+}
+
+async fn delete_vessel_equipment(
+    State(state): State<AppState>,
+    Path((id, equipment_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    state
+        .service
+        .delete_vessel_equipment(id, equipment_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ================================================================ contacts

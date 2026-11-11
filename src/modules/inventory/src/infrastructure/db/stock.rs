@@ -58,6 +58,8 @@ pub mod transactions {
         pub created_at: NaiveDateTime,
         pub idempotency_key: Option<String>,
         pub related_transaction_id: Option<Uuid>,
+        /// ราคาต่อหน่วยที่ snapshot ตอนเกิดรายการ (null = ยังไม่ตั้งราคา)
+        pub unit_cost: Option<Decimal>,
     }
 
     impl ActiveModelBehavior for ActiveModel {}

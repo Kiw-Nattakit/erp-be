@@ -12,10 +12,10 @@ use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -37,6 +37,9 @@ fn v1_routes() -> Router<DatabaseConnection> {
         .route("/adjust", post(adjust_stock))
         .route("/issue", post(issue_stock))
         .route("/transfer", post(transfer_stock))
+        // ราคามาตรฐานต่อ SKU (ใช้ snapshot ต้นทุนวัสดุต่องาน)
+        .route("/sku-costs", get(list_sku_costs))
+        .route("/sku-costs/:sku_id", put(set_sku_cost))
 }
 
 pub fn create_v1_router(db: DatabaseConnection) -> Router {
@@ -229,4 +232,109 @@ mod tests {
     fn v1_route_table_builds() {
         let _router = v1_routes();
     }
+}
+
+// ============================================================== SKU costs
+
+#[derive(Debug, Deserialize)]
+pub struct SkuCostQuery {
+    pub q: Option<String>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SkuCostRow {
+    pub sku_id: Uuid,
+    pub sku_code: String,
+    pub name: String,
+    pub unit: String,
+    pub standard_cost: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetSkuCostRequest {
+    pub standard_cost: f64,
+}
+
+/// `GET /api/v1/inventory/sku-costs` - ราคามาตรฐานของ SKU (สำหรับคิดต้นทุนวัสดุ)
+async fn list_sku_costs(
+    State(db): State<DatabaseConnection>,
+    Query(query): Query<SkuCostQuery>,
+) -> Result<Json<Vec<SkuCostRow>>, StockError> {
+    let limit = query.limit.unwrap_or(200).clamp(1, 500) as i64;
+    let pattern = format!("%{}%", query.q.unwrap_or_default());
+    let statement = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+        SELECT id::text AS sku_id, sku_code, name, unit, standard_cost::text AS standard_cost
+        FROM skus
+        WHERE is_active AND (sku_code ILIKE $1 OR name ILIKE $1)
+        ORDER BY sku_code
+        LIMIT $2
+        "#,
+        vec![Value::from(pattern), Value::from(limit)],
+    );
+    let rows = db
+        .query_all(statement)
+        .await
+        .map_err(StockError::Database)?;
+    let data = rows
+        .into_iter()
+        .map(|row| SkuCostRow {
+            sku_id: row
+                .try_get::<String>("", "sku_id")
+                .ok()
+                .and_then(|value| Uuid::parse_str(&value).ok())
+                .unwrap_or_default(),
+            sku_code: row.try_get("", "sku_code").unwrap_or_default(),
+            name: row.try_get("", "name").unwrap_or_default(),
+            unit: row.try_get("", "unit").unwrap_or_default(),
+            standard_cost: row
+                .try_get::<Option<String>>("", "standard_cost")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0),
+        })
+        .collect();
+    Ok(Json(data))
+}
+
+/// `PUT /api/v1/inventory/sku-costs/{sku_id}` - ตั้ง/แก้ราคามาตรฐาน
+async fn set_sku_cost(
+    State(db): State<DatabaseConnection>,
+    axum::extract::Path(sku_id): axum::extract::Path<Uuid>,
+    Json(request): Json<SetSkuCostRequest>,
+) -> Result<Json<SkuCostRow>, StockError> {
+    if !request.standard_cost.is_finite() || request.standard_cost < 0.0 {
+        return Err(StockError::Validation(
+            "standard_cost ต้องเป็นตัวเลข ≥ 0".to_string(),
+        ));
+    }
+    let statement = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+        UPDATE skus SET standard_cost = $2, updated_at = now()
+        WHERE id = CAST($1 AS uuid)
+        RETURNING id::text AS sku_id, sku_code, name, unit, standard_cost::text AS standard_cost
+        "#,
+        vec![
+            Value::from(sku_id.to_string()),
+            Value::from(request.standard_cost),
+        ],
+    );
+    let Some(row) = db
+        .query_one(statement)
+        .await
+        .map_err(StockError::Database)?
+    else {
+        return Err(StockError::NotFound(format!("sku {sku_id}")));
+    };
+    Ok(Json(SkuCostRow {
+        sku_id,
+        sku_code: row.try_get("", "sku_code").unwrap_or_default(),
+        name: row.try_get("", "name").unwrap_or_default(),
+        unit: row.try_get("", "unit").unwrap_or_default(),
+        standard_cost: request.standard_cost,
+    }))
 }

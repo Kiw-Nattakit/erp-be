@@ -15,9 +15,10 @@ use crate::application::dto::{
     AssignmentInput, AssignmentView, AttachmentView, CalendarEventView, CalendarQuery, ContactView,
     CreateContactCommand, CreateGroupCommand, CreateProjectCommand, CreateSuspensionCommand,
     CreateVesselCommand, DocumentInput, DocumentView, EquipmentInput, EquipmentView, GroupView,
-    HistoryView, JobDetailView, JobListQuery, JobMaterialsView, JobSummaryView,
-    MaterialMovementView, PaginatedJobs, ProjectView, ReportView, StatsView, SuspensionView,
-    UpdateVesselCommand, VesselView, WaiverView,
+    HistoryView, JobDetailView, JobListQuery, JobMaterialsView, JobNotificationList,
+    JobNotificationView, JobSummaryView, MaterialMovementView, PaginatedJobs, ProjectView,
+    ReportView, StatsView, SuspensionView, UpdateVesselCommand, VesselEquipmentView, VesselView,
+    WaiverView,
 };
 use crate::domain::{JobAction, JobStatus, ReportTemplate, RepositoryError, ServiceJob, WorkType};
 
@@ -454,11 +455,13 @@ impl PostgresServiceJobRepository {
             INSERT INTO service_jobs
                 (id, plan_no, job_no, project_id, vessel_id, group_id, work_type, status,
                  priority, description, remark, port_name, port_province, contact_id,
+                 recurrence_rule, recurrence_until,
                  due_date, end_date, eta, etd, created_by)
             VALUES (CAST($1 AS uuid), $2, $3, CAST($4 AS uuid), CAST($5 AS uuid),
                     CAST($6 AS uuid), $7, $8, $9, $10, $11, $12, $13, CAST($14 AS uuid),
-                    CAST($15 AS date), CAST($16 AS date), CAST($17 AS timestamp),
-                    CAST($18 AS timestamp), $19)
+                    $15, CAST($16 AS date),
+                    CAST($17 AS date), CAST($18 AS date), CAST($19 AS timestamp),
+                    CAST($20 AS timestamp), $21)
             "#,
             vec![
                 st(job.id.to_string()),
@@ -475,6 +478,8 @@ impl PostgresServiceJobRepository {
                 ost(job.port_name.clone()),
                 ost(job.port_province.clone()),
                 ost(job.contact_id.map(|id| id.to_string())),
+                ost(job.recurrence_rule.clone()),
+                ds(job.recurrence_until),
                 ds(job.due_date),
                 ds(job.end_date),
                 tsv(eta),
@@ -526,6 +531,7 @@ impl PostgresServiceJobRepository {
                 SELECT id::text, plan_no, job_no, project_id::text, vessel_id::text,
                        group_id::text, work_type, status, priority, description, remark,
                        port_name, port_province, contact_id::text,
+                       recurrence_rule, to_char(recurrence_until,'YYYY-MM-DD') AS recurrence_until,
                        to_char(due_date,'YYYY-MM-DD') AS due_date,
                        to_char(end_date,'YYYY-MM-DD') AS end_date,
                        to_char(eta, 'YYYY-MM-DD"T"HH24:MI:SS') AS eta,
@@ -548,9 +554,10 @@ impl PostgresServiceJobRepository {
                 status = $2, priority = $3, description = $4, remark = $5,
                 port_name = $6, port_province = $7,
                 contact_id = CAST($8 AS uuid),
-                due_date = CAST($9 AS date), end_date = CAST($10 AS date),
-                eta = CAST($11 AS timestamp), etd = CAST($12 AS timestamp),
-                return_count = $13, job_no = $14, plan_no = $15, updated_at = now()
+                recurrence_rule = $9, recurrence_until = CAST($10 AS date),
+                due_date = CAST($11 AS date), end_date = CAST($12 AS date),
+                eta = CAST($13 AS timestamp), etd = CAST($14 AS timestamp),
+                return_count = $15, job_no = $16, plan_no = $17, updated_at = now()
             WHERE id = CAST($1 AS uuid)
             "#,
             vec![
@@ -562,6 +569,8 @@ impl PostgresServiceJobRepository {
                 ost(job.port_name.clone()),
                 ost(job.port_province.clone()),
                 ost(job.contact_id.map(|id| id.to_string())),
+                ost(job.recurrence_rule.clone()),
+                ds(job.recurrence_until),
                 ds(job.due_date),
                 ds(job.end_date),
                 tsv(job.eta),
@@ -885,6 +894,8 @@ impl PostgresServiceJobRepository {
                            to_char(j.eta, '{ts_fmt}') AS eta,
                            to_char(j.etd, '{ts_fmt}') AS etd,
                            j.port_name, j.port_province, v.voip_no,
+                           to_char(j.recurrence_until,'YYYY-MM-DD') AS recurrence_until,
+                           j.recurrence_parent_id::text AS recurrence_parent_id,
                            j.contact_id::text AS contact_id,
                            c.name AS contact_name, c.tel AS contact_tel,
                            c.email AS contact_email, c.is_primary AS contact_primary
@@ -1024,6 +1035,8 @@ impl PostgresServiceJobRepository {
             remark: os(&row, "remark"),
             port_name: os(&row, "port_name"),
             port_province: os(&row, "port_province"),
+            recurrence_until: date(&row, "recurrence_until"),
+            recurrence_parent_id: Uuid::parse_str(&s(&row, "recurrence_parent_id")).ok(),
             contact: Uuid::parse_str(&s(&row, "contact_id"))
                 .ok()
                 .map(|contact_id| ContactView {
@@ -1680,6 +1693,271 @@ impl PostgresServiceJobRepository {
         Ok(affected > 0)
     }
 
+    // ======================================================= vessel equipment
+    pub async fn list_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+    ) -> Result<Vec<VesselEquipmentView>, RepositoryError> {
+        Ok(self
+            .all(
+                r#"
+                SELECT id::text, vessel_id::text AS vessel_id, job_id::text AS job_id,
+                       code, name, serial_number,
+                       to_char(quantity, 'FM999999990.0000') AS quantity,
+                       status,
+                       to_char(installed_at,'YYYY-MM-DD') AS installed_at,
+                       to_char(removed_at,'YYYY-MM-DD') AS removed_at,
+                       note
+                FROM vessel_equipment
+                WHERE vessel_id = CAST($1 AS uuid)
+                ORDER BY status, name
+                "#,
+                vec![st(vessel_id.to_string())],
+            )
+            .await?
+            .iter()
+            .map(vessel_equipment_from)
+            .collect())
+    }
+
+    /// ติดตั้ง/เปลี่ยนอุปกรณ์บนเรือ (upsert ด้วย serial ถ้ามี ไม่งั้น append)
+    pub async fn register_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+        job_id: Option<Uuid>,
+        item: &EquipmentInput,
+        installed_at: Option<NaiveDate>,
+    ) -> Result<(), RepositoryError> {
+        let serial = item
+            .serial_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+
+        if let Some(serial) = serial.as_deref() {
+            let existing = self
+                .one(
+                    "SELECT id::text FROM vessel_equipment
+                     WHERE vessel_id = CAST($1 AS uuid) AND serial_number = $2",
+                    vec![st(vessel_id.to_string()), st(serial)],
+                )
+                .await?;
+            if existing.is_some() {
+                self.exec(
+                    r#"
+                    UPDATE vessel_equipment
+                    SET job_id = CAST($2 AS uuid), code = $3, name = $4, quantity = $5,
+                        status = 'installed', installed_at = CAST($6 AS date),
+                        removed_at = NULL, updated_at = now()
+                    WHERE vessel_id = CAST($1 AS uuid) AND serial_number = $7
+                    "#,
+                    vec![
+                        st(vessel_id.to_string()),
+                        ost(job_id.map(|id| id.to_string())),
+                        ost(item.code.clone()),
+                        st(item.name.trim().to_string()),
+                        Value::from(item.quantity.unwrap_or(1.0)),
+                        ds(installed_at),
+                        st(serial),
+                    ],
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+
+        self.exec(
+            r#"
+            INSERT INTO vessel_equipment
+                (vessel_id, job_id, code, name, serial_number, quantity, status, installed_at, note)
+            VALUES (CAST($1 AS uuid), CAST($2 AS uuid), $3, $4, $5, $6, 'installed',
+                    CAST($7 AS date), $8)
+            "#,
+            vec![
+                st(vessel_id.to_string()),
+                ost(job_id.map(|id| id.to_string())),
+                ost(item.code.clone()),
+                st(item.name.trim().to_string()),
+                ost(serial),
+                Value::from(item.quantity.unwrap_or(1.0)),
+                ds(installed_at),
+                ost(item.note.clone()),
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// ถอดอุปกรณ์ออกจากเรือ (ตาม serial ก่อน ถ้าไม่มี serial ใช้ชื่อ)
+    pub async fn remove_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+        item: &EquipmentInput,
+        removed_at: Option<NaiveDate>,
+    ) -> Result<(), RepositoryError> {
+        let serial = item
+            .serial_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        let (sql_pick, key) = match serial {
+            Some(serial) => (
+                "SELECT id::text FROM vessel_equipment
+                 WHERE vessel_id = CAST($1 AS uuid) AND serial_number = $2 AND status = 'installed'
+                 LIMIT 1",
+                serial,
+            ),
+            None => (
+                "SELECT id::text FROM vessel_equipment
+                 WHERE vessel_id = CAST($1 AS uuid) AND name = $2 AND status = 'installed'
+                 LIMIT 1",
+                item.name.trim().to_string(),
+            ),
+        };
+        let Some(row) = self
+            .one(sql_pick, vec![st(vessel_id.to_string()), st(key)])
+            .await?
+        else {
+            return Ok(());
+        };
+        self.exec(
+            "UPDATE vessel_equipment
+             SET status = 'removed', removed_at = CAST($2 AS date), updated_at = now()
+             WHERE id = CAST($1 AS uuid)",
+            vec![st(s(&row, "id")), ds(removed_at)],
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_recurrence_parent(
+        &self,
+        child_id: Uuid,
+        parent_id: Uuid,
+    ) -> Result<(), RepositoryError> {
+        self.exec(
+            "UPDATE service_jobs SET recurrence_parent_id = CAST($2 AS uuid), updated_at = now()
+             WHERE id = CAST($1 AS uuid)",
+            vec![st(child_id.to_string()), st(parent_id.to_string())],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// เอาเครื่องออกจากทะเบียนถาวร
+    pub async fn delete_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+        equipment_id: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM vessel_equipment
+                 WHERE id = CAST($1 AS uuid) AND vessel_id = CAST($2 AS uuid)",
+                vec![st(equipment_id.to_string()), st(vessel_id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    // ============================================================ notify
+    /// แจ้งเตือนผู้ใช้ที่มีสิทธิ์โมดูล `job_order` (ยกเว้นผู้ทำรายการ)
+    /// ใช้ `recipient_user_id` (users) ไม่ใช่ `recipient_id` ที่ FK ไป employees
+    pub async fn notify_stage(
+        &self,
+        job_id: Uuid,
+        title: &str,
+        message: &str,
+        actor: &str,
+    ) -> Result<u64, RepositoryError> {
+        self.exec(
+            r#"
+                INSERT INTO notifications
+                    (recipient_user_id, type, title, message, reference_type, reference_id)
+                SELECT u.id, 'JOB_ORDER', $2, $3, 'SERVICE_JOB', CAST($1 AS uuid)
+                FROM users u
+                WHERE u.is_active
+                  AND u.username <> $4
+                  AND (u.role = 'admin' OR u.modules ? 'job_order')
+                "#,
+            vec![st(job_id.to_string()), st(title), st(message), st(actor)],
+        )
+        .await
+    }
+
+    pub async fn list_job_notifications(
+        &self,
+        recipient: &str,
+        unread_only: bool,
+        limit: i64,
+    ) -> Result<JobNotificationList, RepositoryError> {
+        let unread = self
+            .all(
+                r#"
+                SELECT COUNT(*)::bigint AS unread
+                FROM notifications n
+                WHERE n.reference_type = 'SERVICE_JOB'
+                  AND n.recipient_user_id = (SELECT id FROM users WHERE username = $1)
+                  AND n.is_read = FALSE
+                "#,
+                vec![st(recipient)],
+            )
+            .await?
+            .first()
+            .map(|row| i64v(row, "unread"))
+            .unwrap_or(0);
+
+        let data = self
+            .all(
+                r#"
+                SELECT n.id::text, n.title, n.message, n.reference_id::text AS reference_id,
+                       n.is_read,
+                       to_char(n.created_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS created_at
+                FROM notifications n
+                WHERE n.reference_type = 'SERVICE_JOB'
+                  AND n.recipient_user_id = (SELECT id FROM users WHERE username = $1)
+                  AND ($2 = FALSE OR n.is_read = FALSE)
+                ORDER BY n.created_at DESC
+                LIMIT $3
+                "#,
+                vec![st(recipient), Value::from(unread_only), Value::from(limit)],
+            )
+            .await?
+            .iter()
+            .map(|row| JobNotificationView {
+                id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+                title: s(row, "title"),
+                message: s(row, "message"),
+                reference_id: Uuid::parse_str(&s(row, "reference_id")).ok(),
+                is_read: boolv(row, "is_read"),
+                created_at: ts(row, "created_at"),
+            })
+            .collect();
+
+        Ok(JobNotificationList { unread, data })
+    }
+
+    pub async fn mark_notification_read(
+        &self,
+        id: Uuid,
+        recipient: &str,
+    ) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                r#"
+                UPDATE notifications n
+                SET is_read = TRUE, read_at = now()
+                WHERE n.id = CAST($1 AS uuid)
+                  AND n.recipient_user_id = (SELECT id FROM users WHERE username = $2)
+                "#,
+                vec![st(id.to_string()), st(recipient)],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
     // =============================================================== contacts
     pub async fn list_contacts(
         &self,
@@ -1786,6 +2064,7 @@ impl PostgresServiceJobRepository {
                        t.warehouse_id::text      AS warehouse_id,
                        w.code                    AS warehouse_code,
                        t.quantity::text          AS quantity,
+                       t.unit_cost::text         AS unit_cost,
                        t.notes,
                        t.created_by,
                        to_char(t.created_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS created_at
@@ -1808,6 +2087,7 @@ impl PostgresServiceJobRepository {
 
         for row in &rows {
             let quantity = f64v(row, "quantity");
+            let unit_cost = os(row, "unit_cost").and_then(|value| value.parse::<f64>().ok());
             let movement = MaterialMovementView {
                 transaction_id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
                 transaction_number: s(row, "transaction_number"),
@@ -1818,6 +2098,8 @@ impl PostgresServiceJobRepository {
                 warehouse_id: Uuid::parse_str(&s(row, "warehouse_id")).unwrap_or_default(),
                 warehouse_code: s(row, "warehouse_code"),
                 quantity: quantity.abs(),
+                unit_cost,
+                cost: ServiceJob::material_line_cost(quantity, unit_cost),
                 notes: os(row, "notes"),
                 created_by: s(row, "created_by"),
                 created_at: ts(row, "created_at"),
@@ -1825,13 +2107,16 @@ impl PostgresServiceJobRepository {
             // ledger เก็บ "เบิก" เป็นค่าลบ และ "คืน" เป็นค่าบวก
             if quantity < 0.0 {
                 view.issued_total += quantity.abs();
+                view.issued_cost += movement.cost;
                 view.issues.push(movement);
             } else {
                 view.returned_total += quantity;
+                view.returned_cost += movement.cost;
                 view.returns.push(movement);
             }
         }
         view.net_total = view.issued_total - view.returned_total;
+        view.net_cost = view.issued_cost - view.returned_cost;
         Ok(view)
     }
 }
@@ -1853,7 +2138,8 @@ const JOB_PROJECTION: &str = r#"
     j.id::text, j.job_no, j.plan_no, j.status, j.work_type, j.priority, j.description,
     to_char(j.due_date,'YYYY-MM-DD') AS due_date,
     to_char(j.end_date,'YYYY-MM-DD') AS end_date,
-    j.return_count, j.vessel_id::text AS vessel_id, v.name AS vessel_name,
+    j.return_count, j.recurrence_rule,
+    j.vessel_id::text AS vessel_id, v.name AS vessel_name,
     p.code AS project_code, g.name AS group_name,
     (SELECT COUNT(*) FROM service_job_attachments a WHERE a.job_id = j.id) AS attachment_count
 "#;
@@ -1919,6 +2205,7 @@ fn job_summary_from(row: &QueryResult) -> JobSummaryView {
         due_date: date(row, "due_date"),
         end_date: date(row, "end_date"),
         return_count: i64v(row, "return_count") as i32,
+        recurrence_rule: os(row, "recurrence_rule"),
         vessel_id: Uuid::parse_str(&s(row, "vessel_id")).unwrap_or_default(),
         vessel_name: s(row, "vessel_name"),
         project_code: s(row, "project_code"),
@@ -1948,6 +2235,8 @@ fn job_from(row: &QueryResult) -> ServiceJob {
         eta: opt_ts(row, "eta"),
         etd: opt_ts(row, "etd"),
         return_count: i64v(row, "return_count") as i32,
+        recurrence_rule: os(row, "recurrence_rule"),
+        recurrence_until: date(row, "recurrence_until"),
         created_by: s(row, "created_by"),
         created_at: ts(row, "created_at"),
         updated_at: ts(row, "updated_at"),
@@ -1989,6 +2278,22 @@ fn equipment_from(row: &QueryResult) -> EquipmentView {
         serial_number: os(row, "serial_number"),
         quantity: f64v(row, "quantity"),
         action: s(row, "action"),
+        note: os(row, "note"),
+    }
+}
+
+fn vessel_equipment_from(row: &QueryResult) -> VesselEquipmentView {
+    VesselEquipmentView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        vessel_id: Uuid::parse_str(&s(row, "vessel_id")).unwrap_or_default(),
+        job_id: Uuid::parse_str(&s(row, "job_id")).ok(),
+        code: os(row, "code"),
+        name: s(row, "name"),
+        serial_number: os(row, "serial_number"),
+        quantity: f64v(row, "quantity"),
+        status: s(row, "status"),
+        installed_at: date(row, "installed_at"),
+        removed_at: date(row, "removed_at"),
         note: os(row, "note"),
     }
 }

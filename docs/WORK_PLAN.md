@@ -709,3 +709,36 @@ cargo fmt --check           # clean
 scripts/smoke_service_job.sh                            # ALL SERVICE JOB SMOKE CHECKS PASSED (15 steps)
 # frontend: tsc -b 0 · oxlint 0 · npm run build ผ่าน
 ```
+
+---
+
+## 2.20 รอบที่ 20 — F4 (ครึ่ง backend): ต้นทุนวัสดุ · recurrence · ทะเบียนอุปกรณ์เรือ · ATP · แจ้งเตือน
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | migration: `skus.standard_cost`, `inventory_transactions.unit_cost`, `service_jobs.recurrence_rule/until/parent_id`, ตาราง `vessel_equipment` (+unique serial ต่อเรือ), template ATP 2 ชุด | `m20240107_000001_f4_costs_recurrence_registry` |
+| 2 | snapshot ราคา SKU ลง ledger ทุกการเคลื่อนไหว (adjust / issue / return / transfer) | `inventory/application/stock_service.rs`, `infrastructure/db/stock.rs` |
+| 3 | `GET /api/v1/inventory/sku-costs` + `PUT /api/v1/inventory/sku-costs/{sku_id}` (ปฏิเสธค่าติดลบ) | `inventory/presentation/rest/stock_handler.rs` |
+| 4 | ต้นทุนต่องาน: `issued_cost` / `returned_cost` / `net_cost` + `unit_cost`/`cost` ต่อบรรทัดวัสดุ | `service_job/application/dto.rs`, `infrastructure/db/mod.rs` |
+| 5 | recurrence: monthly / quarterly / semiannual / annual + `until` + `parent` — ปิดงานแล้วสร้าง planned ใบถัดไป (คัดลอก products, assignments, port, contact, remark) | `domain/entity.rs`, `application/service.rs` |
+| 6 | ทะเบียนอุปกรณ์บนเรือ: `GET/POST/DELETE /api/v1/vessels/{id}/equipment` + auto-register จากใบงานตอนปิดงาน (install/replace/remove) | `presentation/rest/handler.rs`, `infrastructure/db/mod.rs` |
+| 7 | แจ้งเตือนต่อขั้น: `GET /api/v1/job-orders/notifications` (คืน `unread` + รายการ) และ `POST .../{id}/read` | เหมือนข้างบน |
+| 8 | migration: `notifications.recipient_user_id → users(id)` + ปลด NOT NULL ของ `recipient_id` — ของเดิม FK ชี้ `employees(id)` ทำให้ insert ของใบงานล้มเงียบ (จะเห็น unread = 0) | `m20240107_000002_job_notification_recipient` |
+| 9 | unit test ใหม่ 4 ตัว: rule → months, `set_recurrence` validation, วันรอบถัดไป + month-end clamp, ต้นทุนบรรทัดวัสดุ | `domain/entity.rs` |
+| 10 | openapi: 6 path + 6 schema ใหม่ (SkuCost, MaterialMovement, JobNotification(List), VesselEquipment(Input)) และปรับ JobSummary/JobDetail/JobMaterials/PaginatedTransactions/body ของ create job & plans | `openapi.yaml` |
+| 11 | seed: `standard_cost` 5 SKU, ทะเบียนอุปกรณ์ 4 รายการ, แผน PM มี recurrence annual | `scripts/seed_demo.sql` |
+| 12 | smoke: เพิ่ม 4 ขั้น (sku-costs → net_cost, ทะเบียนอุปกรณ์, recurrence + แผนถัดไป, กล่องแจ้งเตือนแยกผู้รับ) รวม 19 ขั้น | `scripts/smoke_service_job.sh` |
+
+**ผลตรวจรอบที่ 20** (PostgreSQL 16, DB ใหม่ + seed รันซ้ำ 2 รอบ)
+```bash
+cargo test --workspace                                   # 106 passed (+4)
+cargo clippy --workspace --all-targets -- -D warnings    # 0
+cargo fmt --check                                        # clean
+scripts/smoke_service_job.sh                             # ALL SERVICE JOB SMOKE CHECKS PASSED (19 steps)
+scripts/smoke_hrm.sh                                     # ALL HRM SMOKE CHECKS PASSED
+scripts/smoke_inventory.sh                               # ALL SMOKE CHECKS PASSED
+```
+> หมายเหตุ sandbox: `target/` เคยเสียหายจากดิสก์เต็ม (rlib ถูกตัดครึ่ง → `cargo test` fail ด้วย E0786)
+> ล้าง `target/` แล้ว rebuild ใหม่ทั้งชุด — ไม่ใช่บั๊กของโค้ด
+
+**ยังค้างของ F4**: พิมพ์เอกสาร/PDF (§13.1 ข้อ 2), migrate ข้อมูลเก่า (§13.1 ข้อ 7) และ UI ของ F4 (รอบที่ 20 ครึ่งหลัง)

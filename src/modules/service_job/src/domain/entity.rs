@@ -156,6 +156,9 @@ pub struct ServiceJob {
     pub eta: Option<DateTime<Utc>>,
     pub etd: Option<DateTime<Utc>>,
     pub return_count: i32,
+    /// monthly | quarterly | semiannual | annual
+    pub recurrence_rule: Option<String>,
+    pub recurrence_until: Option<NaiveDate>,
     pub created_by: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -197,6 +200,8 @@ impl ServiceJob {
             eta: None,
             etd: None,
             return_count: 0,
+            recurrence_rule: None,
+            recurrence_until: None,
             created_by,
             created_at: now,
             updated_at: now,
@@ -298,6 +303,60 @@ impl ServiceJob {
         self.status = JobStatus::Created;
         self.updated_at = Utc::now();
         Ok(())
+    }
+
+    /// จำนวนเดือนต่อรอบของ recurrence rule
+    pub fn recurrence_months(rule: &str) -> Option<u32> {
+        match rule.trim().to_lowercase().as_str() {
+            "monthly" => Some(1),
+            "quarterly" => Some(3),
+            "semiannual" => Some(6),
+            "annual" => Some(12),
+            _ => None,
+        }
+    }
+
+    pub fn set_recurrence(
+        &mut self,
+        rule: Option<String>,
+        until: Option<NaiveDate>,
+    ) -> Result<(), DomainError> {
+        let rule = rule
+            .map(|value| value.trim().to_lowercase())
+            .filter(|value| !value.is_empty());
+        match &rule {
+            Some(value) if Self::recurrence_months(value).is_none() => {
+                return Err(DomainError::Validation(format!(
+                    "recurrence_rule ต้องเป็น monthly|quarterly|semiannual|annual (ได้รับ: {value})"
+                )));
+            }
+            _ => {}
+        }
+        if let (Some(until), Some(due)) = (until, self.due_date) {
+            if until < due {
+                return Err(DomainError::Validation(
+                    "recurrence_until ต้องไม่น้อยกว่าวันเริ่มงาน".to_string(),
+                ));
+            }
+        }
+        self.recurrence_rule = rule;
+        self.recurrence_until = until;
+        Ok(())
+    }
+
+    /// วันนัดของรอบถัดไป (month-end ปลอดภัย: 31 Jan + 1 เดือน = 28/29 Feb)
+    pub fn recurrence_next_date(date: NaiveDate, rule: &str) -> Option<NaiveDate> {
+        let months = Self::recurrence_months(rule)?;
+        date.checked_add_months(chrono::Months::new(months))
+    }
+
+    /// ต้นทุนของบรรทัดวัสดุ (quantity × unit_cost, 0 เมื่อยังไม่ตั้งราคา)
+    pub fn material_line_cost(quantity: f64, unit_cost: Option<f64>) -> f64 {
+        let unit_cost = unit_cost.unwrap_or(0.0);
+        if !quantity.is_finite() || !unit_cost.is_finite() {
+            return 0.0;
+        }
+        quantity.abs() * unit_cost
     }
 
     pub fn reschedule(
@@ -441,5 +500,76 @@ mod tests {
             "tester".to_string(),
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn recurrence_rule_maps_to_months() {
+        assert_eq!(ServiceJob::recurrence_months("monthly"), Some(1));
+        assert_eq!(ServiceJob::recurrence_months("Quarterly"), Some(3));
+        assert_eq!(ServiceJob::recurrence_months(" semiannual "), Some(6));
+        assert_eq!(ServiceJob::recurrence_months("ANNUAL"), Some(12));
+        assert_eq!(ServiceJob::recurrence_months("weekly"), None);
+        assert_eq!(ServiceJob::recurrence_months(""), None);
+    }
+
+    #[test]
+    fn set_recurrence_rejects_invalid_rule_and_bad_until() {
+        let due = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+        let mut job = ServiceJob::new_job(
+            "260001".to_string(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            WorkType::PreventiveMaintenance,
+            None,
+            Some(due),
+            None,
+            "tester".to_string(),
+        )
+        .unwrap();
+
+        assert!(job
+            .set_recurrence(Some("every_week".to_string()), None)
+            .is_err());
+        assert!(job
+            .set_recurrence(
+                Some("monthly".to_string()),
+                Some(NaiveDate::from_ymd_opt(2025, 12, 31).unwrap())
+            )
+            .is_err());
+
+        // ตัวพิมพ์/ช่องว่าง normalize, ค่าว่าง = งานครั้งเดียว
+        job.set_recurrence(Some("  Monthly ".to_string()), Some(due))
+            .unwrap();
+        assert_eq!(job.recurrence_rule.as_deref(), Some("monthly"));
+        job.set_recurrence(Some("   ".to_string()), None).unwrap();
+        assert_eq!(job.recurrence_rule, None);
+    }
+
+    #[test]
+    fn next_occurrence_uses_rule_and_clamps_month_end() {
+        let jan31 = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+        assert_eq!(
+            ServiceJob::recurrence_next_date(jan31, "monthly"),
+            NaiveDate::from_ymd_opt(2026, 2, 28)
+        );
+        assert_eq!(
+            ServiceJob::recurrence_next_date(jan31, "quarterly"),
+            NaiveDate::from_ymd_opt(2026, 4, 30)
+        );
+        assert_eq!(
+            ServiceJob::recurrence_next_date(jan31, "annual"),
+            NaiveDate::from_ymd_opt(2027, 1, 31)
+        );
+        assert_eq!(ServiceJob::recurrence_next_date(jan31, "daily"), None);
+    }
+
+    #[test]
+    fn material_cost_is_quantity_times_snapshot_price() {
+        assert_eq!(ServiceJob::material_line_cost(3.0, Some(12.5)), 37.5);
+        // คืนของเป็นค่าลบใน ledger → ต้นทุนต้องเป็นบวก
+        assert_eq!(ServiceJob::material_line_cost(-2.0, Some(10.0)), 20.0);
+        assert_eq!(ServiceJob::material_line_cost(4.0, None), 0.0);
+        assert_eq!(ServiceJob::material_line_cost(f64::NAN, Some(10.0)), 0.0);
     }
 }

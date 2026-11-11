@@ -288,6 +288,49 @@ paths:
         '200': { description: Transfer applied }
         '409': { description: Insufficient stock in the source warehouse }
 
+  /api/v1/inventory/sku-costs:
+    get:
+      tags: [inventory-v1]
+      summary: ราคามาตรฐานต่อ SKU (ใช้คำนวณต้นทุนวัสดุของใบงาน)
+      description: |
+        อ่าน `skus.standard_cost` — ค่านี้ถูก **snapshot** ลง `inventory_transactions.unit_cost`
+        ทุกครั้งที่เคลื่อนไหวสต็อก ต้นทุนย้อนหลังจึงไม่เปลี่ยนเมื่อแก้ราคาทีหลัง
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: ค้น sku_code หรือชื่อ }
+        - { name: limit, in: query, schema: { type: integer, default: 200, maximum: 500 } }
+      responses:
+        '200':
+          description: SKU + ราคามาตรฐาน
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SkuCost' }
+
+  /api/v1/inventory/sku-costs/{sku_id}:
+    parameters:
+      - { name: sku_id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [inventory-v1]
+      summary: ตั้ง/แก้ราคามาตรฐานของ SKU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [standard_cost]
+              properties:
+                standard_cost: { type: number, minimum: 0, example: 1250.5 }
+      responses:
+        '200':
+          description: ราคาที่บันทึก
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SkuCost' }
+        '400': { description: VALIDATION_ERROR (ติดลบ / ไม่ใช่ตัวเลข) }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   # ---------------------------------------------------------------------------
   # Master data
   # ---------------------------------------------------------------------------
@@ -1284,6 +1327,12 @@ paths:
                 priority: { type: integer, minimum: 0, maximum: 3, default: 1 }
                 due_date: { type: string, format: date, nullable: true }
                 end_date: { type: string, format: date, nullable: true }
+                recurrence_rule:
+                  type: string
+                  nullable: true
+                  enum: [monthly, quarterly, semiannual, annual]
+                  description: ปิดงานแล้วระบบสร้าง planned ใบถัดไปให้อัตโนมัติ
+                recurrence_until: { type: string, format: date, nullable: true }
                 eta: { type: string, format: date-time, nullable: true }
                 etd: { type: string, format: date-time, nullable: true }
                 products:
@@ -1314,6 +1363,26 @@ paths:
       tags: [service-jobs]
       summary: สร้างแผนงาน (planned, ยังไม่มี job_no)
       x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id, work_type]
+              properties:
+                project_id: { type: string, format: uuid }
+                work_type:
+                  type: string
+                  enum: [survey, installation, uninstall, preventive_maintenance, corrective_maintenance]
+                description: { type: string, nullable: true }
+                due_date: { type: string, format: date, nullable: true }
+                end_date: { type: string, format: date, nullable: true }
+                recurrence_rule:
+                  type: string
+                  nullable: true
+                  enum: [monthly, quarterly, semiannual, annual]
+                recurrence_until: { type: string, format: date, nullable: true }
       responses:
         '201': { description: Created }
 
@@ -1358,6 +1427,53 @@ paths:
     delete:
       tags: [service-jobs]
       summary: ลบผู้ติดต่อ
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/vessels/{id}/equipment:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: ทะเบียนอุปกรณ์บนเรือ (แทนตาราง old_equipment ของระบบเดิม)
+      x-module: job_order
+      responses:
+        '200':
+          description: Equipment registry
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VesselEquipment' }
+    post:
+      tags: [service-jobs]
+      summary: เพิ่มอุปกรณ์เข้าทะเบียนด้วยมือ (ไม่ผูกใบงาน)
+      description: ถ้ามี `serial_number` และมีอยู่แล้วบนเรือลำนี้ จะอัปเดตแถวเดิม (upsert)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VesselEquipmentInput' }
+      responses:
+        '201':
+          description: ทะเบียนล่าสุดของเรือ
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VesselEquipment' }
+        '400': { description: VALIDATION_ERROR (ชื่อว่าง/จำนวน ≤ 0) }
+
+  /api/v1/vessels/{id}/equipment/{equipment_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: equipment_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [service-jobs]
+      summary: ลบอุปกรณ์ออกจากทะเบียน
       x-module: job_order
       responses:
         '204': { description: Deleted }
@@ -1458,6 +1574,35 @@ paths:
         - { name: q, in: query, schema: { type: string }, description: ค้น group/vessel/project/job_no/description }
       responses:
         '200': { description: Tree }
+
+  /api/v1/job-orders/notifications:
+    get:
+      tags: [service-jobs]
+      summary: กล่องแจ้งเตือนของผู้ใช้ที่ล็อกอิน (แจ้งทุกขั้นของใบงาน)
+      description: |
+        กรองด้วย `recipient_user_id` ของผู้ใช้ที่ล็อกอิน — แต่ละคนเห็นและกดอ่าน
+        เฉพาะแจ้งเตือนของตัวเอง (ผู้ที่ลงมือทำรายการจะไม่ได้รับการแจ้งเตือนนั้น)
+      x-module: job_order
+      parameters:
+        - { name: unread_only, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        '200':
+          description: จำนวนที่ยังไม่อ่าน + รายการล่าสุด
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobNotificationList' }
+
+  /api/v1/job-orders/notifications/{notification_id}/read:
+    parameters:
+      - { name: notification_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [service-jobs]
+      summary: ทำเครื่องหมายว่าอ่านแล้ว (ได้เฉพาะแจ้งเตือนของตัวเอง)
+      x-module: job_order
+      responses:
+        '204': { description: Marked read }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/job-orders/calendar:
     get:
@@ -2153,6 +2298,10 @@ components:
               sku_id: { type: string, format: uuid }
               warehouse_id: { type: string, format: uuid }
               quantity: { type: number }
+              unit_cost:
+                type: number
+                nullable: true
+                description: ราคาต่อหน่วยที่ snapshot ตอนเกิดรายการ (null = SKU ยังไม่ตั้งราคา)
               reference_type: { type: string, nullable: true }
               reference_id: { type: string, format: uuid, nullable: true }
               reference_number: { type: string, nullable: true }
@@ -2197,6 +2346,16 @@ components:
         total: { type: integer }
         page: { type: integer }
         page_size: { type: integer }
+
+    SkuCost:
+      type: object
+      description: ราคามาตรฐานที่ใช้ snapshot ต้นทุนวัสดุ
+      properties:
+        sku_id: { type: string, format: uuid }
+        sku_code: { type: string, example: SKU-CAP-100 }
+        name: { type: string }
+        unit: { type: string, example: PCS }
+        standard_cost: { type: number, example: 12.5 }
 
     Sku:
       type: object
@@ -2562,6 +2721,11 @@ components:
         due_date: { type: string, format: date, nullable: true }
         end_date: { type: string, format: date, nullable: true }
         return_count: { type: integer }
+        recurrence_rule:
+          type: string
+          nullable: true
+          enum: [monthly, quarterly, semiannual, annual]
+          description: รอบของงาน PM (null = งานครั้งเดียว)
         vessel_id: { type: string, format: uuid }
         vessel_name: { type: string }
         project_code: { type: string }
@@ -2581,6 +2745,16 @@ components:
                 - $ref: '#/components/schemas/VesselContact'
                 - { type: 'null' }
             vessel_voip_no: { type: string, nullable: true }
+            recurrence_until:
+              type: string
+              format: date
+              nullable: true
+              description: หยุดสร้างรอบใหม่หลังวันนี้
+            recurrence_parent_id:
+              type: string
+              format: uuid
+              nullable: true
+              description: ใบงานรอบก่อนที่ทำให้เกิดแผนนี้
             eta: { type: string, format: date-time, nullable: true }
             etd: { type: string, format: date-time, nullable: true }
             created_by: { type: string }
@@ -2722,11 +2896,82 @@ components:
       properties:
         job_id: { type: string, format: uuid }
         job_no: { type: string, nullable: true }
-        issues: { type: array, items: { type: object } }
-        returns: { type: array, items: { type: object } }
+        issues: { type: array, items: { $ref: '#/components/schemas/MaterialMovement' } }
+        returns: { type: array, items: { $ref: '#/components/schemas/MaterialMovement' } }
         issued_total: { type: number }
         returned_total: { type: number }
         net_total: { type: number }
+        issued_cost:
+          type: number
+          description: ต้นทุนที่เบิก (บาท) — จาก unit_cost ที่ snapshot ไว้
+        returned_cost: { type: number, description: ต้นทุนที่คืน (บาท) }
+        net_cost: { type: number, description: ต้นทุนคงเหลือในงาน (issued − returned) }
+
+    MaterialMovement:
+      type: object
+      properties:
+        transaction_id: { type: string, format: uuid }
+        transaction_number: { type: string }
+        transaction_type: { type: string }
+        sku_id: { type: string, format: uuid }
+        sku_code: { type: string }
+        sku_name: { type: string }
+        warehouse_id: { type: string, format: uuid }
+        warehouse_code: { type: string }
+        quantity: { type: number }
+        unit_cost: { type: number, nullable: true }
+        cost: { type: number, description: quantity × unit_cost }
+        notes: { type: string, nullable: true }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+
+    JobNotification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, example: '240079 · อนุมัติ' }
+        message: { type: string }
+        reference_id: { type: string, format: uuid, nullable: true, description: ใบงานที่เกี่ยวข้อง }
+        is_read: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    JobNotificationList:
+      type: object
+      properties:
+        unread: { type: integer, description: จำนวนที่ยังไม่อ่านทั้งหมดของผู้ใช้คนนี้ }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/JobNotification' }
+
+    VesselEquipment:
+      type: object
+      description: ทะเบียนอุปกรณ์ที่ติดตั้งอยู่บนเรือ (แทน old_equipment)
+      properties:
+        id: { type: string, format: uuid }
+        vessel_id: { type: string, format: uuid }
+        job_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: ใบงานที่ติดตั้ง/เปลี่ยน (null = เพิ่มด้วยมือ)
+        code: { type: string, nullable: true, example: 03-01-0002 }
+        name: { type: string, example: NVR HIK DS-7604 }
+        serial_number: { type: string, nullable: true, example: D04974375 }
+        quantity: { type: number }
+        status: { type: string, enum: [installed, removed] }
+        installed_at: { type: string, format: date, nullable: true }
+        removed_at: { type: string, format: date, nullable: true }
+        note: { type: string, nullable: true }
+
+    VesselEquipmentInput:
+      type: object
+      required: [name]
+      properties:
+        code: { type: string, nullable: true }
+        name: { type: string }
+        serial_number: { type: string, nullable: true }
+        quantity: { type: number, default: 1, exclusiveMinimum: 0 }
+        note: { type: string, nullable: true }
 
     MaterialRequest:
       type: object

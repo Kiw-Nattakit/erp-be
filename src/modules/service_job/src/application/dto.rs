@@ -65,6 +65,8 @@ pub struct JobSummaryView {
     pub due_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
     pub return_count: i32,
+    /// monthly | quarterly | semiannual | annual (null = งานครั้งเดียว)
+    pub recurrence_rule: Option<String>,
     pub vessel_id: Uuid,
     pub vessel_name: String,
     pub project_code: String,
@@ -109,6 +111,8 @@ pub struct JobDetailView {
     #[serde(flatten)]
     pub summary: JobSummaryView,
     pub remark: Option<String>,
+    pub recurrence_until: Option<NaiveDate>,
+    pub recurrence_parent_id: Option<Uuid>,
     /// ท่าเรือที่นัด (ของเดิม `port_name`/`port_province` ต่อใบ)
     pub port_name: Option<String>,
     pub port_province: Option<String>,
@@ -151,6 +155,31 @@ pub struct EquipmentView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct VesselEquipmentView {
+    pub id: Uuid,
+    pub vessel_id: Uuid,
+    pub job_id: Option<Uuid>,
+    pub code: Option<String>,
+    pub name: String,
+    pub serial_number: Option<String>,
+    pub quantity: f64,
+    /// installed | removed
+    pub status: String,
+    pub installed_at: Option<NaiveDate>,
+    pub removed_at: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VesselEquipmentInput {
+    pub code: Option<String>,
+    pub name: String,
+    pub serial_number: Option<String>,
+    pub quantity: Option<f64>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ContactView {
     pub id: Uuid,
     pub vessel_id: Uuid,
@@ -186,6 +215,23 @@ pub struct SuspensionView {
     /// สถานะที่คำนวณจากวันที่จริง (scheduled|active|ended)
     pub effective_status: String,
     pub created_by: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobNotificationView {
+    pub id: Uuid,
+    pub title: String,
+    pub message: String,
+    pub reference_id: Option<Uuid>,
+    pub is_read: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// กล่องแจ้งเตือนของ **ผู้ใช้ที่ล็อกอินอยู่** (`unread` = จำนวนที่ยังไม่อ่านทั้งหมด)
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct JobNotificationList {
+    pub unread: i64,
+    pub data: Vec<JobNotificationView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -329,6 +375,9 @@ pub struct CreateJobCommand {
     /// เอกสารอ้างอิง (ของเดิม `tbl_service_docs`)
     #[serde(default)]
     pub documents: Vec<DocumentInput>,
+    /// monthly | quarterly | semiannual | annual — ปิดงานแล้วสร้างแผนรอบถัดไปให้
+    pub recurrence_rule: Option<String>,
+    pub recurrence_until: Option<NaiveDate>,
     /// true = ยอมให้สร้าง/นัดงานทับช่วงที่เรือถูกระงับ (admin)
     #[serde(default)]
     pub override_suspension: bool,
@@ -347,6 +396,8 @@ pub struct CreatePlanCommand {
     pub assignments: Vec<AssignmentInput>,
     #[serde(default)]
     pub override_suspension: bool,
+    pub recurrence_rule: Option<String>,
+    pub recurrence_until: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -392,6 +443,8 @@ pub struct UpdateJobCommand {
     pub port_name: Option<String>,
     pub port_province: Option<String>,
     pub contact_id: Option<Uuid>,
+    pub recurrence_rule: Option<String>,
+    pub recurrence_until: Option<NaiveDate>,
     pub priority: Option<i16>,
     pub due_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
@@ -531,6 +584,10 @@ pub struct MaterialMovementView {
     pub warehouse_id: Uuid,
     pub warehouse_code: String,
     pub quantity: f64,
+    /// ราคาต่อหน่วยที่ snapshot ไว้ตอนเคลื่อนไหว (null = SKU ยังไม่ตั้งราคา)
+    pub unit_cost: Option<f64>,
+    /// quantity × unit_cost (0 เมื่อยังไม่ตั้งราคา)
+    pub cost: f64,
     pub notes: Option<String>,
     pub created_by: String,
     pub created_at: DateTime<Utc>,
@@ -548,4 +605,10 @@ pub struct JobMaterialsView {
     pub returned_total: f64,
     /// คงเหลือสุทธิ (issued − returned)
     pub net_total: f64,
+    /// ต้นทุนวัสดุที่เบิก (บาท)
+    pub issued_cost: f64,
+    /// ต้นทุนวัสดุที่คืน (บาท)
+    pub returned_cost: f64,
+    /// ต้นทุนวัสดุคงเหลือในงาน (issued_cost − returned_cost)
+    pub net_cost: f64,
 }

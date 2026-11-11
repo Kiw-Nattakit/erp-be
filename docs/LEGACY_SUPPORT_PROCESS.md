@@ -486,18 +486,19 @@ submit รายงาน → ปิดงานได้ → detail มี repo
 
 # 13. ยังค้าง / ต้องเคาะ (ต่อจาก F3)
 
-## 13.1 F4 — ยังไม่ทำ (ยังไม่เคาะรายละเอียด)
+## 13.1 F4 — สถานะ (ทำแล้วบางส่วน รอบที่ 20)
 
-| # | เรื่อง | สิ่งที่ต้องตัดสินใจก่อน |
+| # | เรื่อง | สถานะ |
 |---|---|---|
-| 0 | ~~อุปกรณ์/ผู้ติดต่อ/ท่าเรือ/voip_no/remark ตอนสร้าง~~ | ✅ ทำแล้วในรอบที่ 19 (ดู §12.3b) — เหลือแค่ snapshot master |
-| 1 | **ต้นทุนวัสดุต่องาน** | ระบบยังไม่มีราคาเลย: `skus` ไม่มี `cost_price`, `inventory_transactions` ไม่มี `unit_cost` → ต้องเลือกว่าจะเก็บราคามาตรฐานที่ SKU หรือ snapshot ราคา ณ วันเบิก (แนะนำอย่างหลัง เพื่อไม่ให้ต้นทุนย้อนหลังเปลี่ยน) |
-| 2 | **พิมพ์เอกสาร** (`print_job`, `print_pms`, `print_cm`, `print_report`, `print_atp_*`, `print_customer`) | ใช้ HTML/PDF ฝั่ง frontend หรือ server-side PDF? ต้องมี template ภาษาไทย + ฟอนต์ |
-| 3 | **Recurrence (PM รายเดือน/รายปี)** | เก็บ `recurrence_rule` (RRULE) หรือสร้าง planned หลายใบล่วงหน้า |
-| 4 | **ATP / customer acceptance** | ยังไม่ได้ย้าย (`tbl_atp_detail`, `tbl_atp_upload`) — จะ reuse `service_job_reports` อีก template หรือตารางแยก |
-| 5 | **ทะเบียนอุปกรณ์บนเรือ** (`vessel_equipment` แทน `old_equipment`) | ต้องมี master ของอุปกรณ์ + serial + ประวัติ PM ต่อเครื่อง |
-| 6 | **แจ้งเตือน/อีเมลต่อขั้น** (เดิม `tbl_notify`) | ใช้ notification ของ HRM ที่มีอยู่ หรือทำใหม่ |
-| 7 | **Migration ข้อมูลเก่า** (68 ใบงาน + 41 ตาราง) | ผู้ใช้ยังไม่ต้อง migrate รอบนี้ — ถ้าจะทำต้อง map `tbl_service` → `service_jobs` + `tbl_report_*` → `answers` |
+| 0 | ~~อุปกรณ์/ผู้ติดต่อ/ท่าเรือ/voip_no/remark ตอนสร้าง~~ | ✅ ทำแล้วในรอบที่ 19 (ดู §12.3b) |
+| 1 | **ต้นทุนวัสดุต่องาน** | ✅ เลือก **snapshot ราคา ณ วันเคลื่อนไหว**: `skus.standard_cost` → `inventory_transactions.unit_cost` (ต้นทุนย้อนหลังไม่เปลี่ยน) + `GET/PUT /api/v1/inventory/sku-costs` · ใบงานเห็น `issued_cost/returned_cost/net_cost` |
+| 2 | **พิมพ์เอกสาร** (`print_job`, `print_pms`, `print_cm`, `print_report`, `print_atp_*`, `print_customer`) | ❌ ยังไม่ทำ — ต้องเลือก HTML/PDF ฝั่ง frontend หรือ server-side + ฟอนต์ไทย |
+| 3 | **Recurrence (PM รายเดือน/รายปี)** | ✅ `recurrence_rule` (monthly/quarterly/semiannual/annual) + `recurrence_until` + `recurrence_parent_id` — ปิดงานแล้วสร้าง planned ใบถัดไป (คัดลอก products/assignments/port/contact/remark) |
+| 4 | **ATP / customer acceptance** | ✅ ใช้ `service_job_reports` อีก 2 template (`atp_survey`, `atp_installation`) — ไม่มีตารางใหม่; ยังไม่มีหน้าพิมพ์ (ข้อ 2) |
+| 5 | **ทะเบียนอุปกรณ์บนเรือ** (`vessel_equipment` แทน `old_equipment`) | ✅ ตาราง `vessel_equipment` (serial + installed/removed + job_id) + `GET/POST/DELETE /api/v1/vessels/{id}/equipment` + auto-register ตอนปิดงาน (install/replace/remove) |
+| 6 | **แจ้งเตือนต่อขั้น** (เดิม `tbl_notify`) | ✅ ใช้ตาราง `notifications` ของ HRM แต่เพิ่ม `recipient_user_id → users(id)` (migration รอบที่ 20) — ของเดิม FK `recipient_id → employees(id)` ทำให้ insert ของใบงานล้มเงียบ; ตอนนี้แยกผู้รับตามชนิดข้อความ |
+| 7 | **Migration ข้อมูลเก่า** (68 ใบงาน + 41 ตาราง) | ❌ ยังไม่ทำ — ต้อง map `tbl_service` → `service_jobs` + `tbl_report_*` → `answers` |
+| 8 | **UI ของ F4** | ⏳ อยู่ระหว่างทำ (รอบที่ 20 ครึ่งหลัง): กระดิ่งแจ้งเตือน, ต้นทุนในแผงวัสดุ, ทะเบียนอุปกรณ์บนเรือ, ช่อง recurrence ในฟอร์มใบงาน |
 
 ## 13.2 งานฝั่ง UI (rewrite แล้ว — ยังไม่ทดสอบบนเบราว์เซอร์จริง)
 

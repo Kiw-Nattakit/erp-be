@@ -16,12 +16,12 @@ INSERT INTO warehouses (id, code, name, address, is_active) VALUES
 ON CONFLICT (code) DO NOTHING;
 
 -- --- skus -------------------------------------------------------------------
-INSERT INTO skus (id, sku_code, name, description, unit, category, reorder_point, safety_stock, is_active) VALUES
-  ('22222222-2222-4222-8222-222222222201', 'SKU-CAP-100', 'Capacitor 100uF', 'ตัวเก็บประจุ 100 ไมโครฟารัด', 'PCS', 'Electronic', 200, 50, true),
-  ('22222222-2222-4222-8222-222222222202', 'SKU-RES-10K', 'Resistor 10K Ohm', 'ตัวต้านทาน 10 กิโลโอห์ม', 'PCS', 'Electronic', 500, 100, true),
-  ('22222222-2222-4222-8222-222222222203', 'SKU-CEM-50', 'ปูนซีเมนต์ 50 กก.', 'ปูนซีเมนต์ปอร์ตแลนด์ 50 กิโลกรัม', 'BAG', 'Construction', 40, 10, true),
-  ('22222222-2222-4222-8222-222222222204', 'SKU-OIL-20L', 'น้ำมันหล่อลื่น 20L', 'น้ำมันเครื่องอุตสาหกรรม 20 ลิตร', 'LITER', 'Maintenance', 15, 5, true),
-  ('22222222-2222-4222-8222-222222222205', 'SKU-GLV-L', 'ถุงมือยาง Size L', 'ถุงมือยางสำหรับงานคลัง', 'BOX', 'Safety', 30, 10, true)
+INSERT INTO skus (id, sku_code, name, description, unit, category, reorder_point, safety_stock, is_active, standard_cost) VALUES
+  ('22222222-2222-4222-8222-222222222201', 'SKU-CAP-100', 'Capacitor 100uF', 'ตัวเก็บประจุ 100 ไมโครฟารัด', 'PCS', 'Electronic', 200, 50, true, 6.50),
+  ('22222222-2222-4222-8222-222222222202', 'SKU-RES-10K', 'Resistor 10K Ohm', 'ตัวต้านทาน 10 กิโลโอห์ม', 'PCS', 'Electronic', 500, 100, true, 1.25),
+  ('22222222-2222-4222-8222-222222222203', 'SKU-CEM-50', 'ปูนซีเมนต์ 50 กก.', 'ปูนซีเมนต์ปอร์ตแลนด์ 50 กิโลกรัม', 'BAG', 'Construction', 40, 10, true, 145.00),
+  ('22222222-2222-4222-8222-222222222204', 'SKU-OIL-20L', 'น้ำมันหล่อลื่น 20L', 'น้ำมันเครื่องอุตสาหกรรม 20 ลิตร', 'LITER', 'Maintenance', 15, 5, true, 1180.00),
+  ('22222222-2222-4222-8222-222222222205', 'SKU-GLV-L', 'ถุงมือยาง Size L', 'ถุงมือยางสำหรับงานคลัง', 'BOX', 'Safety', 30, 10, true, 89.00)
 ON CONFLICT (sku_code) DO NOTHING;
 
 -- --- suppliers --------------------------------------------------------------
@@ -214,13 +214,19 @@ INSERT INTO service_jobs
    '99990000-0000-4000-8000-000000000002', 'installation', 'approve', 1,
    'ติดตั้ง TVRO ชุดใหม่ (เรือไม่ต้อง survey)', '2024-09-02', '2024-09-03', NULL, NULL,
    NULL, NULL, NULL, NULL, 'admin'),
-  -- แผนงาน (ยังไม่มีเลขใบงาน)
+  -- แผนงาน (ยังไม่มีเลขใบงาน) — PM รายปี (F4: recurrence)
   ('99990000-0000-4000-8000-000000003004', 'PL240001', NULL,
    '99990000-0000-4000-8000-000000002201', '99990000-0000-4000-8000-000000001101',
    '99990000-0000-4000-8000-000000000001', 'preventive_maintenance', 'planned', 1,
    'PM รายปี VSAT/CCTV', '2025-02-10', '2025-02-11', NULL, NULL,
    NULL, NULL, NULL, NULL, 'admin')
 ON CONFLICT (id) DO NOTHING;
+
+-- --- recurrence ของแผน PM ตัวอย่าง (ปิดงานแล้วสร้างรอบถัดไปให้เอง) -------------
+UPDATE service_jobs
+SET recurrence_rule = 'annual', recurrence_until = '2028-02-10'
+WHERE id = '99990000-0000-4000-8000-000000003004'
+  AND recurrence_rule IS NULL;
 
 -- --- ท่าเรือ/ผู้ติดต่อของใบงานตัวอย่าง (ของเดิม 69/69 ใบ) ----------------------
 UPDATE service_jobs SET port_name = 'PSB Jetty', port_province = 'Songkhla',
@@ -239,6 +245,26 @@ INSERT INTO service_job_equipment (id, job_id, code, name, serial_number, quanti
    '03-02-0004', 'Network Camera (CCTV) DS-2CD2021G1-I', 'D52433149', 1, 'install'),
   ('99990000-0000-4000-8000-000000002303', '99990000-0000-4000-8000-000000003002',
    '03-02-0004', 'Network Camera (CCTV) DS-2CD2021G1-I', 'D52433195', 1, 'install')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- ทะเบียนอุปกรณ์บนเรือ (แทน old_equipment) ---------------------------------
+-- ของที่ติดตั้งจากใบงาน 240079 + ของที่ติดตั้งมาก่อนใช้ระบบ (job_id = NULL)
+INSERT INTO vessel_equipment
+  (id, vessel_id, job_id, code, name, serial_number, quantity, status, installed_at, note) VALUES
+  ('99990000-0000-4000-8000-000000002601', '99990000-0000-4000-8000-000000001101',
+   '99990000-0000-4000-8000-000000003002', '03-01-0002',
+   'HIK VISION NETWORK VIDEO RECORDER (NVR) DS-7604NI-K1/4P', 'D04974375', 1, 'installed',
+   '2024-08-22', 'ติดตั้งจากใบงาน 240079'),
+  ('99990000-0000-4000-8000-000000002602', '99990000-0000-4000-8000-000000001101',
+   '99990000-0000-4000-8000-000000003002', '03-02-0004',
+   'Network Camera (CCTV) DS-2CD2021G1-I', 'D52433149', 1, 'installed',
+   '2024-08-22', 'ติดตั้งจากใบงาน 240079'),
+  ('99990000-0000-4000-8000-000000002603', '99990000-0000-4000-8000-000000001101',
+   NULL, '01-05-0001', 'VSAT Antenna 1.2m', 'ANT-SC-NATA-01', 1, 'installed',
+   '2023-05-10', 'ติดตั้งมาก่อนเริ่มใช้ระบบ (เพิ่มด้วยมือ)'),
+  ('99990000-0000-4000-8000-000000002604', '99990000-0000-4000-8000-000000001102',
+   NULL, '01-06-0001', 'TVRO Antenna 1.8m', 'ANT-SC-GLORY-01', 1, 'installed',
+   '2024-01-15', NULL)
 ON CONFLICT (id) DO NOTHING;
 
 -- --- เอกสารอ้างอิง (ของเดิม tbl_service_docs) ---------------------------------

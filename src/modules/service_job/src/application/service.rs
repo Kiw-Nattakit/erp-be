@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::{Datelike, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use inventory::application::stock_service::{
     self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError,
 };
@@ -161,6 +161,7 @@ impl ServiceJobService {
         job.port_name = trim_opt(cmd.port_name.clone());
         job.port_province = trim_opt(cmd.port_province.clone());
         job.contact_id = cmd.contact_id;
+        job.set_recurrence(cmd.recurrence_rule.clone(), cmd.recurrence_until)?;
 
         for item in &cmd.equipment {
             validate_equipment(item)?;
@@ -438,7 +439,140 @@ impl ServiceJobService {
             )
             .await?;
 
+        self.notify_stage(&job, action, actor, reason.as_deref())
+            .await;
+        if action == JobAction::Complete {
+            self.after_complete(&job, actor).await?;
+        }
+
         self.detail(id).await
+    }
+
+    /// แจ้งเตือนผู้ใช้โมดูล job_order ทุกขั้น (best-effort — ไม่ทำให้ transition ล้ม)
+    async fn notify_stage(
+        &self,
+        job: &ServiceJob,
+        action: JobAction,
+        actor: &str,
+        reason: Option<&str>,
+    ) {
+        let label = match action {
+            JobAction::Submit => "ส่งตรวจสอบ",
+            JobAction::Verify => "ตรวจสอบผ่าน",
+            JobAction::Approve => "อนุมัติ",
+            JobAction::Complete => "ปิดงาน",
+            JobAction::Cancel => "ยกเลิก",
+            JobAction::Return => "ตีกลับ",
+        };
+        let number = job
+            .job_no
+            .clone()
+            .or_else(|| job.plan_no.clone())
+            .unwrap_or_else(|| job.id.to_string());
+        let title = format!("{number} · {label}");
+        let mut message = format!("{label} โดย {actor}");
+        if let Some(reason) = reason {
+            message.push_str(&format!(" — {reason}"));
+        }
+        let _ = self
+            .repo
+            .notify_stage(job.id, &title, &message, actor)
+            .await;
+    }
+
+    /// หลังปิดงาน: ลงทะเบียนอุปกรณ์บนเรือ + สร้างแผนรอบถัดไป (ถ้าตั้ง recurrence)
+    async fn after_complete(&self, job: &ServiceJob, actor: &str) -> Result<(), DomainError> {
+        let detail = self
+            .repo
+            .job_detail(job.id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("job {}", job.id)))?;
+        let today = Utc::now().date_naive();
+
+        for item in &detail.equipment {
+            let input = EquipmentInput {
+                sku_id: item.sku_id,
+                code: item.code.clone(),
+                name: item.name.clone(),
+                serial_number: item.serial_number.clone(),
+                quantity: Some(item.quantity),
+                action: Some(item.action.clone()),
+                note: item.note.clone(),
+            };
+            match item.action.as_str() {
+                "install" | "replace" => {
+                    self.repo
+                        .register_vessel_equipment(job.vessel_id, Some(job.id), &input, Some(today))
+                        .await?;
+                }
+                "remove" => {
+                    self.repo
+                        .remove_vessel_equipment(job.vessel_id, &input, Some(today))
+                        .await?;
+                }
+                _ => {}
+            }
+        }
+
+        let Some(rule) = job.recurrence_rule.clone() else {
+            return Ok(());
+        };
+        let shift = |value: Option<NaiveDate>| {
+            value.and_then(|date| ServiceJob::recurrence_next_date(date, &rule))
+        };
+        let next_due = shift(job.due_date);
+        let next_end = shift(job.end_date);
+        if let (Some(until), Some(next)) = (job.recurrence_until, next_due) {
+            if next > until {
+                return Ok(());
+            }
+        }
+
+        let plan_no = self.next_plan_no().await?;
+        let mut plan = ServiceJob::new_plan(
+            plan_no.clone(),
+            job.project_id,
+            job.vessel_id,
+            job.group_id,
+            job.work_type,
+            job.description.clone(),
+            next_due,
+            next_end,
+            actor.to_string(),
+        )?;
+        plan.remark = job.remark.clone();
+        plan.port_name = job.port_name.clone();
+        plan.port_province = job.port_province.clone();
+        plan.contact_id = job.contact_id;
+        plan.set_recurrence(job.recurrence_rule.clone(), job.recurrence_until)?;
+
+        let assignments: Vec<AssignmentInput> = detail
+            .assignments
+            .iter()
+            .map(|row| AssignmentInput {
+                employee_id: row.employee_id,
+                member_name: row.member_name.clone(),
+                role: Some(row.role.clone()),
+            })
+            .collect();
+
+        self.repo
+            .insert_job(
+                &plan,
+                1,
+                None,
+                None,
+                &detail.products,
+                &assignments,
+                &[],
+                &[],
+            )
+            .await?;
+        self.repo.set_recurrence_parent(plan.id, job.id).await?;
+        self.repo
+            .add_history(job.id, None, None, "recurrence_plan", actor, Some(&plan_no))
+            .await?;
+        Ok(())
     }
 
     pub async fn update_job(
@@ -833,6 +967,88 @@ impl ServiceJobService {
             .add_history(job_id, None, None, "document_remove", actor, None)
             .await?;
         self.detail(job_id).await
+    }
+
+    // ======================================================= vessel equipment
+    pub async fn vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+    ) -> Result<Vec<VesselEquipmentView>, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        Ok(self.repo.list_vessel_equipment(vessel_id).await?)
+    }
+
+    pub async fn add_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+        input: VesselEquipmentInput,
+        actor: &str,
+    ) -> Result<Vec<VesselEquipmentView>, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if input.name.trim().is_empty() {
+            return Err(DomainError::Validation("ต้องระบุชื่ออุปกรณ์".to_string()));
+        }
+        let equipment = EquipmentInput {
+            sku_id: None,
+            code: input.code,
+            name: input.name,
+            serial_number: input.serial_number,
+            quantity: input.quantity,
+            action: Some("install".to_string()),
+            note: input.note,
+        };
+        // เพิ่มด้วยมือ → ไม่ผูกกับใบงาน (job_id = NULL)
+        let _ = actor;
+        self.repo
+            .register_vessel_equipment(vessel_id, None, &equipment, None)
+            .await?;
+        Ok(self.repo.list_vessel_equipment(vessel_id).await?)
+    }
+
+    pub async fn delete_vessel_equipment(
+        &self,
+        vessel_id: Uuid,
+        equipment_id: Uuid,
+    ) -> Result<(), DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if !self
+            .repo
+            .delete_vessel_equipment(vessel_id, equipment_id)
+            .await?
+        {
+            return Err(DomainError::NotFound(format!(
+                "vessel equipment {equipment_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    // ============================================================ notifications
+    /// กล่องแจ้งเตือนของ *ผู้ใช้คนนี้* (กรองด้วย recipient ไม่ใช่ของทุกคน)
+    pub async fn job_notifications(
+        &self,
+        recipient: &str,
+        unread_only: bool,
+        limit: Option<i64>,
+    ) -> Result<JobNotificationList, DomainError> {
+        Ok(self
+            .repo
+            .list_job_notifications(recipient, unread_only, limit.unwrap_or(50).clamp(1, 200))
+            .await?)
+    }
+
+    /// อ่านแล้ว — แตะได้เฉพาะแจ้งเตือนของตัวเอง (คนอื่นกดแทนไม่ได้)
+    pub async fn mark_notification_read(
+        &self,
+        id: Uuid,
+        recipient: &str,
+    ) -> Result<(), DomainError> {
+        if !self.repo.mark_notification_read(id, recipient).await? {
+            return Err(DomainError::NotFound(format!(
+                "notification {id} ของผู้ใช้ {recipient}"
+            )));
+        }
+        Ok(())
     }
 
     // =============================================================== materials

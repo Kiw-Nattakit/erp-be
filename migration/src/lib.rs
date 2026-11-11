@@ -26,6 +26,8 @@ pub mod m20240105_000001_create_service_job_tables;
 pub mod m20240105_000002_drop_legacy_job_orders;
 pub mod m20240106_000001_create_job_reports;
 pub mod m20240106_000002_job_detail_fields;
+pub mod m20240107_000001_f4_costs_recurrence_registry;
+pub mod m20240107_000002_job_notification_recipient;
 
 pub struct Migrator;
 
@@ -74,6 +76,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20240106_000001_create_job_reports::Migration),
             // port / contact / voip_no / remark-at-create (ข้อมูลที่ระบบเดิมกรอกครบทุกใบ)
             Box::new(m20240106_000002_job_detail_fields::Migration),
+            // F4: material cost snapshot + PM recurrence + vessel equipment registry + ATP templates
+            Box::new(m20240107_000001_f4_costs_recurrence_registry::Migration),
+            // F4: notifications ของใบงานส่งถึง user (HRM ยังส่งถึง employee)
+            Box::new(m20240107_000002_job_notification_recipient::Migration),
         ]
     }
 }

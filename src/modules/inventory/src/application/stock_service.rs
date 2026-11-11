@@ -22,6 +22,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use sea_orm::prelude::Decimal;
+use sea_orm::sea_query::Value;
+use sea_orm::{DbBackend, Statement};
+
+use std::str::FromStr;
 
 use crate::infrastructure::db::stock::{levels, skus, transactions, warehouses};
 
@@ -59,6 +63,8 @@ pub struct InventoryTransactionDto {
     pub sku_id: Uuid,
     pub warehouse_id: Uuid,
     pub quantity: f64,
+    /// ราคาต่อหน่วยที่ snapshot ไว้ตอนเกิดรายการ (null = ไม่ได้ตั้งราคา SKU)
+    pub unit_cost: Option<f64>,
     pub reference_type: Option<String>,
     pub reference_id: Option<Uuid>,
     pub reference_number: Option<String>,
@@ -165,6 +171,25 @@ pub enum StockError {
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/// ราคามาตรฐานของ SKU ณ ตอนนี้ (snapshot ลง ledger เพื่อให้ต้นทุนย้อนหลังไม่เปลี่ยน)
+async fn sku_standard_cost<C: ConnectionTrait>(
+    db: &C,
+    sku_id: Uuid,
+) -> Result<Option<Decimal>, StockError> {
+    let statement = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT standard_cost::text AS cost FROM skus WHERE id = CAST($1 AS uuid)",
+        vec![Value::from(sku_id.to_string())],
+    );
+    let Some(row) = db.query_one(statement).await? else {
+        return Ok(None);
+    };
+    let cost: Option<String> = row.try_get("", "cost").ok().flatten();
+    Ok(cost
+        .and_then(|value| Decimal::from_str(&value).ok())
+        .filter(|value| *value > Decimal::ZERO))
+}
 
 fn to_decimal(value: f64) -> Result<Decimal, StockError> {
     if !value.is_finite() {
@@ -353,6 +378,7 @@ pub async fn list_transactions(
         .into_iter()
         .map(|tx| InventoryTransactionDto {
             id: tx.id,
+            unit_cost: tx.unit_cost.map(|value| to_f64(&value)),
             transaction_number: tx.transaction_number,
             transaction_type: tx.transaction_type,
             sku_id: tx.sku_id,
@@ -520,12 +546,15 @@ pub async fn adjust(
         ),
     };
 
+    let unit_cost = sku_standard_cost(&txn, request.sku_id).await?;
+
     transactions::ActiveModel {
         transaction_number: Set(next_transaction_number(&prefix)),
         transaction_type: Set(transaction_type),
         sku_id: Set(request.sku_id),
         warehouse_id: Set(request.warehouse_id),
         quantity: Set(delta),
+        unit_cost: Set(unit_cost),
         reference_type: Set(Some(reference_type)),
         reference_id: Set(reference_id),
         reference_number: Set(reference_number),
@@ -707,12 +736,15 @@ pub async fn issue_batch(
         active.updated_at = Set(Utc::now().naive_utc());
         let updated = active.update(&txn).await?;
 
+        let unit_cost = sku_standard_cost(&txn, *sku_id).await?;
+
         transactions::ActiveModel {
             transaction_number: Set(next_transaction_number(&reference.transaction_prefix)),
             transaction_type: Set(reference.transaction_type.clone()),
             sku_id: Set(*sku_id),
             warehouse_id: Set(request.warehouse_id),
             quantity: Set(-*quantity),
+            unit_cost: Set(unit_cost),
             reference_type: Set(Some(reference_type.clone())),
             reference_id: Set(reference_id),
             reference_number: Set(reference_number.clone()),
@@ -844,12 +876,15 @@ pub async fn return_batch(
             }
         };
 
+        let unit_cost = sku_standard_cost(&txn, *sku_id).await?;
+
         transactions::ActiveModel {
             transaction_number: Set(next_transaction_number("RET")),
             transaction_type: Set("Return".to_string()),
             sku_id: Set(*sku_id),
             warehouse_id: Set(request.warehouse_id),
             quantity: Set(*quantity),
+            unit_cost: Set(unit_cost),
             reference_type: Set(Some(reference_type.clone())),
             reference_id: Set(request.reference_id),
             reference_number: Set(request.reference_number.clone()),
@@ -888,6 +923,7 @@ pub async fn list_issues_by_reference(
         .into_iter()
         .map(|tx| InventoryTransactionDto {
             id: tx.id,
+            unit_cost: tx.unit_cost.map(|value| to_f64(&value)),
             transaction_number: tx.transaction_number,
             transaction_type: tx.transaction_type,
             sku_id: tx.sku_id,
@@ -1031,6 +1067,7 @@ pub async fn transfer(
 
         let out_transaction_id = Uuid::new_v4();
         let notes = request.notes.clone();
+        let unit_cost = sku_standard_cost(&txn, item.sku_id).await?;
 
         transactions::ActiveModel {
             id: Set(out_transaction_id),
@@ -1039,6 +1076,7 @@ pub async fn transfer(
             sku_id: Set(item.sku_id),
             warehouse_id: Set(request.from_warehouse_id),
             quantity: Set(-quantity),
+            unit_cost: Set(unit_cost),
             reference_type: Set(Some("WAREHOUSE_TRANSFER".to_string())),
             reference_id: Set(Some(out_transaction_id)),
             reference_number: Set(Some(format!(
@@ -1059,6 +1097,7 @@ pub async fn transfer(
             sku_id: Set(item.sku_id),
             warehouse_id: Set(request.to_warehouse_id),
             quantity: Set(quantity),
+            unit_cost: Set(unit_cost),
             reference_type: Set(Some("WAREHOUSE_TRANSFER".to_string())),
             reference_id: Set(Some(out_transaction_id)),
             reference_number: Set(Some(format!(
