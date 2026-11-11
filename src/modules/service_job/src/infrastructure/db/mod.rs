@@ -12,11 +12,12 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, State
 use uuid::Uuid;
 
 use crate::application::dto::{
-    AssignmentInput, AssignmentView, AttachmentView, CalendarEventView, CalendarQuery,
-    CreateGroupCommand, CreateProjectCommand, CreateSuspensionCommand, CreateVesselCommand,
-    DocumentView, EquipmentView, GroupView, HistoryView, JobDetailView, JobListQuery,
-    JobMaterialsView, JobSummaryView, MaterialMovementView, PaginatedJobs, ProjectView, ReportView,
-    StatsView, SuspensionView, UpdateVesselCommand, VesselView, WaiverView,
+    AssignmentInput, AssignmentView, AttachmentView, CalendarEventView, CalendarQuery, ContactView,
+    CreateContactCommand, CreateGroupCommand, CreateProjectCommand, CreateSuspensionCommand,
+    CreateVesselCommand, DocumentInput, DocumentView, EquipmentInput, EquipmentView, GroupView,
+    HistoryView, JobDetailView, JobListQuery, JobMaterialsView, JobSummaryView,
+    MaterialMovementView, PaginatedJobs, ProjectView, ReportView, StatsView, SuspensionView,
+    UpdateVesselCommand, VesselView, WaiverView,
 };
 use crate::domain::{JobAction, JobStatus, ReportTemplate, RepositoryError, ServiceJob, WorkType};
 
@@ -445,15 +446,19 @@ impl PostgresServiceJobRepository {
         etd: Option<DateTime<Utc>>,
         products: &[String],
         assignments: &[AssignmentInput],
+        equipment: &[EquipmentInput],
+        documents: &[DocumentInput],
     ) -> Result<(), RepositoryError> {
         self.exec(
             r#"
             INSERT INTO service_jobs
                 (id, plan_no, job_no, project_id, vessel_id, group_id, work_type, status,
-                 priority, description, due_date, end_date, eta, etd, created_by)
+                 priority, description, remark, port_name, port_province, contact_id,
+                 due_date, end_date, eta, etd, created_by)
             VALUES (CAST($1 AS uuid), $2, $3, CAST($4 AS uuid), CAST($5 AS uuid),
-                    CAST($6 AS uuid), $7, $8, $9, $10, CAST($11 AS date), CAST($12 AS date),
-                    CAST($13 AS timestamp), CAST($14 AS timestamp), $15)
+                    CAST($6 AS uuid), $7, $8, $9, $10, $11, $12, $13, CAST($14 AS uuid),
+                    CAST($15 AS date), CAST($16 AS date), CAST($17 AS timestamp),
+                    CAST($18 AS timestamp), $19)
             "#,
             vec![
                 st(job.id.to_string()),
@@ -466,6 +471,10 @@ impl PostgresServiceJobRepository {
                 st(job.status.as_str()),
                 Value::from(priority),
                 ost(job.description.clone()),
+                ost(job.remark.clone()),
+                ost(job.port_name.clone()),
+                ost(job.port_province.clone()),
+                ost(job.contact_id.map(|id| id.to_string())),
                 ds(job.due_date),
                 ds(job.end_date),
                 tsv(eta),
@@ -498,6 +507,15 @@ impl PostgresServiceJobRepository {
             .await?;
         }
 
+        for item in equipment {
+            self.insert_equipment(job.id, item).await?;
+        }
+
+        for document in documents {
+            self.insert_document(job.id, &document.kind, &document.number)
+                .await?;
+        }
+
         Ok(())
     }
 
@@ -507,6 +525,7 @@ impl PostgresServiceJobRepository {
                 r#"
                 SELECT id::text, plan_no, job_no, project_id::text, vessel_id::text,
                        group_id::text, work_type, status, priority, description, remark,
+                       port_name, port_province, contact_id::text,
                        to_char(due_date,'YYYY-MM-DD') AS due_date,
                        to_char(end_date,'YYYY-MM-DD') AS end_date,
                        to_char(eta, 'YYYY-MM-DD"T"HH24:MI:SS') AS eta,
@@ -527,9 +546,11 @@ impl PostgresServiceJobRepository {
             r#"
             UPDATE service_jobs SET
                 status = $2, priority = $3, description = $4, remark = $5,
-                due_date = CAST($6 AS date), end_date = CAST($7 AS date),
-                eta = CAST($8 AS timestamp), etd = CAST($9 AS timestamp),
-                return_count = $10, job_no = $11, plan_no = $12, updated_at = now()
+                port_name = $6, port_province = $7,
+                contact_id = CAST($8 AS uuid),
+                due_date = CAST($9 AS date), end_date = CAST($10 AS date),
+                eta = CAST($11 AS timestamp), etd = CAST($12 AS timestamp),
+                return_count = $13, job_no = $14, plan_no = $15, updated_at = now()
             WHERE id = CAST($1 AS uuid)
             "#,
             vec![
@@ -538,6 +559,9 @@ impl PostgresServiceJobRepository {
                 Value::from(job.priority),
                 ost(job.description.clone()),
                 ost(job.remark.clone()),
+                ost(job.port_name.clone()),
+                ost(job.port_province.clone()),
+                ost(job.contact_id.map(|id| id.to_string())),
                 ds(job.due_date),
                 ds(job.end_date),
                 tsv(job.eta),
@@ -859,11 +883,16 @@ impl PostgresServiceJobRepository {
                            to_char(j.created_at, '{ts_fmt}') AS created_at,
                            to_char(j.updated_at, '{ts_fmt}') AS updated_at,
                            to_char(j.eta, '{ts_fmt}') AS eta,
-                           to_char(j.etd, '{ts_fmt}') AS etd
+                           to_char(j.etd, '{ts_fmt}') AS etd,
+                           j.port_name, j.port_province, v.voip_no,
+                           j.contact_id::text AS contact_id,
+                           c.name AS contact_name, c.tel AS contact_tel,
+                           c.email AS contact_email, c.is_primary AS contact_primary
                     FROM service_jobs j
                     JOIN vessels v ON v.id = j.vessel_id
                     JOIN projects p ON p.id = j.project_id
                     JOIN service_groups g ON g.id = j.group_id
+                    LEFT JOIN vessel_contacts c ON c.id = j.contact_id
                     WHERE j.id = CAST($1 AS uuid)
                     "#
                 ),
@@ -890,8 +919,8 @@ impl PostgresServiceJobRepository {
         let equipment = self
             .all(
                 r#"
-                SELECT id::text, name, serial_number,
-                       to_char(quantity, 'FM999999990.0000') AS quantity, action
+                SELECT id::text, sku_id::text AS sku_id, code, name, serial_number,
+                       to_char(quantity, 'FM999999990.0000') AS quantity, action, note
                 FROM service_job_equipment WHERE job_id = CAST($1 AS uuid) ORDER BY created_at
                 "#,
                 vec![st(id.to_string())],
@@ -900,10 +929,13 @@ impl PostgresServiceJobRepository {
             .iter()
             .map(|r| EquipmentView {
                 id: Uuid::parse_str(&s(r, "id")).unwrap_or_default(),
+                sku_id: Uuid::parse_str(&s(r, "sku_id")).ok(),
+                code: os(r, "code"),
                 name: s(r, "name"),
                 serial_number: os(r, "serial_number"),
                 quantity: f64v(r, "quantity"),
                 action: s(r, "action"),
+                note: os(r, "note"),
             })
             .collect();
 
@@ -990,6 +1022,19 @@ impl PostgresServiceJobRepository {
         Ok(Some(JobDetailView {
             summary,
             remark: os(&row, "remark"),
+            port_name: os(&row, "port_name"),
+            port_province: os(&row, "port_province"),
+            contact: Uuid::parse_str(&s(&row, "contact_id"))
+                .ok()
+                .map(|contact_id| ContactView {
+                    id: contact_id,
+                    vessel_id: Uuid::parse_str(&s(&row, "vessel_id")).unwrap_or_default(),
+                    name: s(&row, "contact_name"),
+                    tel: os(&row, "contact_tel"),
+                    email: os(&row, "contact_email"),
+                    is_primary: boolv(&row, "contact_primary"),
+                }),
+            vessel_voip_no: os(&row, "voip_no"),
             eta: opt_ts(&row, "eta"),
             etd: opt_ts(&row, "etd"),
             created_by: s(&row, "created_by"),
@@ -1549,6 +1594,179 @@ impl PostgresServiceJobRepository {
             .is_some())
     }
 
+    // ============================================================== equipment
+    pub async fn insert_equipment(
+        &self,
+        job_id: Uuid,
+        item: &EquipmentInput,
+    ) -> Result<EquipmentView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_job_equipment
+                    (job_id, sku_id, code, name, serial_number, quantity, action, note)
+                VALUES (CAST($1 AS uuid), CAST($2 AS uuid), $3, $4, $5, $6, $7, $8)
+                RETURNING id::text, sku_id::text AS sku_id, code, name, serial_number,
+                          to_char(quantity, 'FM999999990.0000') AS quantity, action, note
+                "#,
+                vec![
+                    st(job_id.to_string()),
+                    ost(item.sku_id.map(|id| id.to_string())),
+                    ost(item.code.clone()),
+                    st(item.name.trim().to_string()),
+                    ost(item.serial_number.clone()),
+                    Value::from(item.quantity.unwrap_or(1.0)),
+                    st(item.action.clone().unwrap_or_else(|| "install".to_string())),
+                    ost(item.note.clone()),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("service_job_equipment".to_string()))?;
+        Ok(equipment_from(&row))
+    }
+
+    pub async fn delete_equipment(
+        &self,
+        job_id: Uuid,
+        equipment_id: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM service_job_equipment
+                 WHERE id = CAST($1 AS uuid) AND job_id = CAST($2 AS uuid)",
+                vec![st(equipment_id.to_string()), st(job_id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    // ============================================================== documents
+    pub async fn insert_document(
+        &self,
+        job_id: Uuid,
+        kind: &str,
+        number: &str,
+    ) -> Result<DocumentView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_job_documents (job_id, kind, number)
+                VALUES (CAST($1 AS uuid), $2, $3)
+                RETURNING id::text, kind, number
+                "#,
+                vec![st(job_id.to_string()), st(kind), st(number)],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("service_job_documents".to_string()))?;
+        Ok(DocumentView {
+            id: Uuid::parse_str(&s(&row, "id")).unwrap_or_default(),
+            kind: s(&row, "kind"),
+            number: s(&row, "number"),
+        })
+    }
+
+    pub async fn delete_document(
+        &self,
+        job_id: Uuid,
+        document_id: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM service_job_documents
+                 WHERE id = CAST($1 AS uuid) AND job_id = CAST($2 AS uuid)",
+                vec![st(document_id.to_string()), st(job_id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    // =============================================================== contacts
+    pub async fn list_contacts(
+        &self,
+        vessel_id: Uuid,
+    ) -> Result<Vec<ContactView>, RepositoryError> {
+        Ok(self
+            .all(
+                r#"
+                SELECT id::text, vessel_id::text AS vessel_id, name, tel, email, is_primary
+                FROM vessel_contacts
+                WHERE vessel_id = CAST($1 AS uuid)
+                ORDER BY is_primary DESC, name
+                "#,
+                vec![st(vessel_id.to_string())],
+            )
+            .await?
+            .iter()
+            .map(contact_from)
+            .collect())
+    }
+
+    pub async fn insert_contact(
+        &self,
+        vessel_id: Uuid,
+        cmd: &CreateContactCommand,
+    ) -> Result<ContactView, RepositoryError> {
+        // is_primary มีได้คนเดียวต่อเรือ
+        if cmd.is_primary {
+            self.exec(
+                "UPDATE vessel_contacts SET is_primary = FALSE
+                 WHERE vessel_id = CAST($1 AS uuid)",
+                vec![st(vessel_id.to_string())],
+            )
+            .await?;
+        }
+        let row = self
+            .one(
+                r#"
+                INSERT INTO vessel_contacts (vessel_id, name, tel, email, is_primary)
+                VALUES (CAST($1 AS uuid), $2, $3, $4, $5)
+                RETURNING id::text, vessel_id::text AS vessel_id, name, tel, email, is_primary
+                "#,
+                vec![
+                    st(vessel_id.to_string()),
+                    st(cmd.name.trim().to_string()),
+                    ost(cmd.tel.clone()),
+                    ost(cmd.email.clone()),
+                    Value::from(cmd.is_primary),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("vessel_contacts".to_string()))?;
+        Ok(contact_from(&row))
+    }
+
+    pub async fn delete_contact(
+        &self,
+        vessel_id: Uuid,
+        contact_id: Uuid,
+    ) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM vessel_contacts
+                 WHERE id = CAST($1 AS uuid) AND vessel_id = CAST($2 AS uuid)",
+                vec![st(contact_id.to_string()), st(vessel_id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    pub async fn get_contact(
+        &self,
+        contact_id: Uuid,
+    ) -> Result<Option<ContactView>, RepositoryError> {
+        Ok(self
+            .one(
+                r#"
+                SELECT id::text, vessel_id::text AS vessel_id, name, tel, email, is_primary
+                FROM vessel_contacts WHERE id = CAST($1 AS uuid)
+                "#,
+                vec![st(contact_id.to_string())],
+            )
+            .await?
+            .as_ref()
+            .map(contact_from))
+    }
+
     // ============================================================= materials
     /// วัสดุที่เบิก/คืนของงานนี้ — อ่านจาก ledger ของ inventory (ไม่เก็บซ้ำ)
     pub async fn job_materials(
@@ -1670,6 +1888,7 @@ fn vessel_from(row: &QueryResult) -> VesselView {
         flag: os(row, "flag"),
         gross_tonnage: os(row, "gross_tonnage"),
         home_port: os(row, "home_port"),
+        voip_no: os(row, "voip_no"),
         survey_required: boolv(row, "survey_required"),
         is_active: boolv(row, "is_active"),
     }
@@ -1721,6 +1940,9 @@ fn job_from(row: &QueryResult) -> ServiceJob {
         priority: i64v(row, "priority") as i16,
         description: os(row, "description"),
         remark: os(row, "remark"),
+        port_name: os(row, "port_name"),
+        port_province: os(row, "port_province"),
+        contact_id: Uuid::parse_str(&s(row, "contact_id")).ok(),
         due_date: date(row, "due_date"),
         end_date: date(row, "end_date"),
         eta: opt_ts(row, "eta"),
@@ -1755,6 +1977,30 @@ fn suspension_from(row: &QueryResult) -> SuspensionView {
         status: s(row, "status"),
         effective_status: s(row, "effective_status"),
         created_by: s(row, "created_by"),
+    }
+}
+
+fn equipment_from(row: &QueryResult) -> EquipmentView {
+    EquipmentView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        sku_id: Uuid::parse_str(&s(row, "sku_id")).ok(),
+        code: os(row, "code"),
+        name: s(row, "name"),
+        serial_number: os(row, "serial_number"),
+        quantity: f64v(row, "quantity"),
+        action: s(row, "action"),
+        note: os(row, "note"),
+    }
+}
+
+fn contact_from(row: &QueryResult) -> ContactView {
+    ContactView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        vessel_id: Uuid::parse_str(&s(row, "vessel_id")).unwrap_or_default(),
+        name: s(row, "name"),
+        tel: os(row, "tel"),
+        email: os(row, "email"),
+        is_primary: boolv(row, "is_primary"),
     }
 }
 

@@ -25,6 +25,7 @@ pub mod m20240104_000001_align_sku_quantity_types;
 pub mod m20240105_000001_create_service_job_tables;
 pub mod m20240105_000002_drop_legacy_job_orders;
 pub mod m20240106_000001_create_job_reports;
+pub mod m20240106_000002_job_detail_fields;
 
 pub struct Migrator;
 
@@ -71,6 +72,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20240105_000002_drop_legacy_job_orders::Migration),
             // F2: report engine (template + answers jsonb) — แทน tbl_report_{pms,cctv,tvro,voip,vsat}
             Box::new(m20240106_000001_create_job_reports::Migration),
+            // port / contact / voip_no / remark-at-create (ข้อมูลที่ระบบเดิมกรอกครบทุกใบ)
+            Box::new(m20240106_000002_job_detail_fields::Migration),
         ]
     }
 }

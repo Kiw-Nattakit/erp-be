@@ -140,6 +140,10 @@ impl ServiceJobService {
         )
         .await?;
 
+        if let Some(contact_id) = cmd.contact_id {
+            self.ensure_contact_of_vessel(vessel_id, contact_id).await?;
+        }
+
         let job_no = self.next_job_no().await?;
         let mut job = ServiceJob::new_job(
             job_no,
@@ -153,6 +157,17 @@ impl ServiceJobService {
             actor.to_string(),
         )?;
         job.priority = cmd.priority.unwrap_or(1);
+        job.remark = trim_opt(cmd.remark.clone());
+        job.port_name = trim_opt(cmd.port_name.clone());
+        job.port_province = trim_opt(cmd.port_province.clone());
+        job.contact_id = cmd.contact_id;
+
+        for item in &cmd.equipment {
+            validate_equipment(item)?;
+        }
+        for document in &cmd.documents {
+            validate_document(document)?;
+        }
 
         self.repo
             .insert_job(
@@ -162,6 +177,8 @@ impl ServiceJobService {
                 cmd.etd,
                 &cmd.products,
                 &cmd.assignments,
+                &cmd.equipment,
+                &cmd.documents,
             )
             .await?;
         self.repo
@@ -223,7 +240,16 @@ impl ServiceJobService {
         )?;
 
         self.repo
-            .insert_job(&plan, 1, None, None, &cmd.products, &cmd.assignments)
+            .insert_job(
+                &plan,
+                1,
+                None,
+                None,
+                &cmd.products,
+                &cmd.assignments,
+                &[],
+                &[],
+            )
             .await?;
         self.repo
             .add_history(
@@ -447,6 +473,17 @@ impl ServiceJobService {
         if let Some(remark) = cmd.remark {
             job.remark = Some(remark).filter(|v| !v.trim().is_empty());
         }
+        if let Some(port_name) = cmd.port_name {
+            job.port_name = trim_opt(Some(port_name));
+        }
+        if let Some(port_province) = cmd.port_province {
+            job.port_province = trim_opt(Some(port_province));
+        }
+        if let Some(contact_id) = cmd.contact_id {
+            self.ensure_contact_of_vessel(job.vessel_id, contact_id)
+                .await?;
+            job.contact_id = Some(contact_id);
+        }
         if let Some(priority) = cmd.priority {
             job.priority = priority;
         }
@@ -651,6 +688,151 @@ impl ServiceJobService {
             }
         }
         Ok(None)
+    }
+
+    // =============================================================== contacts
+    pub async fn list_contacts(&self, vessel_id: Uuid) -> Result<Vec<ContactView>, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        Ok(self.repo.list_contacts(vessel_id).await?)
+    }
+
+    pub async fn add_contact(
+        &self,
+        vessel_id: Uuid,
+        cmd: CreateContactCommand,
+    ) -> Result<ContactView, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if cmd.name.trim().is_empty() {
+            return Err(DomainError::Validation("ชื่อผู้ติดต่อห้ามว่าง".to_string()));
+        }
+        Ok(self.repo.insert_contact(vessel_id, &cmd).await?)
+    }
+
+    pub async fn remove_contact(
+        &self,
+        vessel_id: Uuid,
+        contact_id: Uuid,
+    ) -> Result<(), DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if !self.repo.delete_contact(vessel_id, contact_id).await? {
+            return Err(DomainError::NotFound(format!("contact {contact_id}")));
+        }
+        Ok(())
+    }
+
+    async fn ensure_contact_of_vessel(
+        &self,
+        vessel_id: Uuid,
+        contact_id: Uuid,
+    ) -> Result<(), DomainError> {
+        let contact = self
+            .repo
+            .get_contact(contact_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("contact {contact_id}")))?;
+        if contact.vessel_id != vessel_id {
+            return Err(DomainError::Validation("ผู้ติดต่อนี้ไม่ได้อยู่กับเรือลำนี้".to_string()));
+        }
+        Ok(())
+    }
+
+    // ============================================================== equipment
+    /// เพิ่มอุปกรณ์/ซีเรียลในใบงาน (ของเดิม `tbl_service_detail`)
+    pub async fn add_equipment(
+        &self,
+        job_id: Uuid,
+        input: EquipmentInput,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation(
+                "งานจบแล้ว แก้รายการอุปกรณ์ไม่ได้".to_string(),
+            ));
+        }
+        validate_equipment(&input)?;
+        self.repo.insert_equipment(job_id, &input).await?;
+        self.repo
+            .add_history(
+                job_id,
+                None,
+                None,
+                "equipment_add",
+                actor,
+                Some(input.name.trim()),
+            )
+            .await?;
+        self.detail(job_id).await
+    }
+
+    pub async fn remove_equipment(
+        &self,
+        job_id: Uuid,
+        equipment_id: Uuid,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation(
+                "งานจบแล้ว แก้รายการอุปกรณ์ไม่ได้".to_string(),
+            ));
+        }
+        if !self.repo.delete_equipment(job_id, equipment_id).await? {
+            return Err(DomainError::NotFound(format!("equipment {equipment_id}")));
+        }
+        self.repo
+            .add_history(job_id, None, None, "equipment_remove", actor, None)
+            .await?;
+        self.detail(job_id).await
+    }
+
+    // ============================================================== documents
+    pub async fn add_document(
+        &self,
+        job_id: Uuid,
+        input: DocumentInput,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation(
+                "งานจบแล้ว เพิ่มเอกสารไม่ได้".to_string(),
+            ));
+        }
+        validate_document(&input)?;
+        self.repo
+            .insert_document(job_id, input.kind.trim(), input.number.trim())
+            .await?;
+        self.repo
+            .add_history(
+                job_id,
+                None,
+                None,
+                "document_add",
+                actor,
+                Some(input.number.trim()),
+            )
+            .await?;
+        self.detail(job_id).await
+    }
+
+    pub async fn remove_document(
+        &self,
+        job_id: Uuid,
+        document_id: Uuid,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation("งานจบแล้ว ลบเอกสารไม่ได้".to_string()));
+        }
+        if !self.repo.delete_document(job_id, document_id).await? {
+            return Err(DomainError::NotFound(format!("document {document_id}")));
+        }
+        self.repo
+            .add_history(job_id, None, None, "document_remove", actor, None)
+            .await?;
+        self.detail(job_id).await
     }
 
     // =============================================================== materials
@@ -989,6 +1171,48 @@ impl ServiceJobService {
     }
 }
 
+const EQUIPMENT_ACTIONS: [&str; 4] = ["install", "remove", "replace", "check"];
+
+fn trim_opt(value: Option<String>) -> Option<String> {
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn validate_equipment(item: &EquipmentInput) -> Result<(), DomainError> {
+    if item.name.trim().is_empty() {
+        return Err(DomainError::Validation("ต้องระบุชื่ออุปกรณ์".to_string()));
+    }
+    let quantity = item.quantity.unwrap_or(1.0);
+    if !quantity.is_finite() || quantity <= 0.0 {
+        return Err(DomainError::Validation("จำนวนอุปกรณ์ต้องมากกว่า 0".to_string()));
+    }
+    let action = item.action.as_deref().unwrap_or("install");
+    if !EQUIPMENT_ACTIONS.contains(&action) {
+        return Err(DomainError::Validation(format!(
+            "action ต้องเป็นหนึ่งใน [{}] (ได้รับ: {action})",
+            EQUIPMENT_ACTIONS.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+const DOCUMENT_KINDS: [&str; 3] = ["quotation", "po", "contract"];
+
+fn validate_document(document: &DocumentInput) -> Result<(), DomainError> {
+    if document.number.trim().is_empty() {
+        return Err(DomainError::Validation("ต้องระบุเลขที่เอกสาร".to_string()));
+    }
+    let kind = document.kind.trim().to_lowercase();
+    if !DOCUMENT_KINDS.contains(&kind.as_str()) {
+        return Err(DomainError::Validation(format!(
+            "kind ต้องเป็นหนึ่งใน [{}] (ได้รับ: {kind})",
+            DOCUMENT_KINDS.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 /// ตัวช่วยค้นหาใน tree (case-insensitive, substring)
 fn matches(needle: &Option<String>, haystacks: &[&str]) -> bool {
     match needle {
@@ -1009,6 +1233,56 @@ fn stock_error(err: StockError) -> DomainError {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn equipment_must_have_name_and_positive_quantity() {
+        let mut item = EquipmentInput {
+            sku_id: None,
+            code: None,
+            name: "  ".to_string(),
+            serial_number: None,
+            quantity: Some(1.0),
+            action: None,
+            note: None,
+        };
+        assert!(validate_equipment(&item).is_err());
+
+        item.name = "NVR HIK DS-7604".to_string();
+        item.quantity = Some(0.0);
+        assert!(validate_equipment(&item).is_err());
+
+        item.quantity = Some(2.0);
+        item.action = Some("explode".to_string());
+        assert!(validate_equipment(&item).is_err());
+
+        item.action = Some("install".to_string());
+        validate_equipment(&item).unwrap();
+    }
+
+    #[test]
+    fn document_kind_and_number_are_validated() {
+        let mut doc = DocumentInput {
+            kind: "quotation".to_string(),
+            number: " ".to_string(),
+        };
+        assert!(validate_document(&doc).is_err());
+
+        doc.number = "QT-2026-001".to_string();
+        doc.kind = "invoice".to_string();
+        assert!(validate_document(&doc).is_err());
+
+        doc.kind = " QUOTATION ".to_string();
+        validate_document(&doc).unwrap();
+    }
+
+    #[test]
+    fn trim_opt_drops_blank_strings() {
+        assert_eq!(trim_opt(Some("  x  ".to_string())), Some("x".to_string()));
+        assert_eq!(trim_opt(Some("   ".to_string())), None);
+        assert_eq!(trim_opt(None), None);
+    }
+
     #[test]
     fn job_number_format_matches_legacy() {
         // เลขรัน 2 หลักปี + 4 หลัก (240078)

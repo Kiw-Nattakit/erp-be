@@ -173,9 +173,15 @@ INSERT INTO service_groups (id, code, name, kind, tax_id, address, tel, email) V
 ON CONFLICT (code) DO NOTHING;
 
 -- --- vessels ----------------------------------------------------------------
-INSERT INTO vessels (id, group_id, code, name, ves_type, callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port, survey_required) VALUES
-  ('99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000000001', 'SCNATA', 'SC NATA', 'Offshore Supply Ship', 'HSNT1', 'IMO 9401234', 'MMSI 567001234', '2012', 'Thailand', '2450', 'Laem Chabang', true),
-  ('99990000-0000-4000-8000-000000001102', '99990000-0000-4000-8000-000000000002', 'SCGLORY', 'SC GLORY', 'Passenger Ship', 'HSGL2', 'IMO 9505678', 'MMSI 567005678', '2016', 'Thailand', '3100', 'Songkhla', false)
+INSERT INTO vessels (id, group_id, code, name, ves_type, callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port, survey_required, voip_no) VALUES
+  ('99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000000001', 'SCNATA', 'SC NATA', 'Offshore Supply Ship', 'HSNT1', 'IMO 9401234', 'MMSI 567001234', '2012', 'Thailand', '2450', 'Laem Chabang', true, '02-107-1755'),
+  ('99990000-0000-4000-8000-000000001102', '99990000-0000-4000-8000-000000000002', 'SCGLORY', 'SC GLORY', 'Passenger Ship', 'HSGL2', 'IMO 9505678', 'MMSI 567005678', '2016', 'Thailand', '3100', 'Songkhla', false, '02-107-1820')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- contacts บนเรือ (ของเดิม con_name/tel/email) -----------------------------
+INSERT INTO vessel_contacts (id, vessel_id, name, tel, email, is_primary) VALUES
+  ('99990000-0000-4000-8000-000000001201', '99990000-0000-4000-8000-000000001101', 'SAKSIT KHUNRUNG', '061-419-6877', 'saksit.khunrung@scgroupthai.com', true),
+  ('99990000-0000-4000-8000-000000001202', '99990000-0000-4000-8000-000000001102', 'คุณกัปตันสมศักดิ์', '081-234-5678', 'master@scglory.co.th', true)
 ON CONFLICT (id) DO NOTHING;
 
 -- --- projects (1 Project Code = 1 เรือ) --------------------------------------
@@ -214,6 +220,31 @@ INSERT INTO service_jobs
    '99990000-0000-4000-8000-000000000001', 'preventive_maintenance', 'planned', 1,
    'PM รายปี VSAT/CCTV', '2025-02-10', '2025-02-11', NULL, NULL,
    NULL, NULL, NULL, NULL, 'admin')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- ท่าเรือ/ผู้ติดต่อของใบงานตัวอย่าง (ของเดิม 69/69 ใบ) ----------------------
+UPDATE service_jobs SET port_name = 'PSB Jetty', port_province = 'Songkhla',
+       contact_id = '99990000-0000-4000-8000-000000001201'
+WHERE id IN ('99990000-0000-4000-8000-000000003001', '99990000-0000-4000-8000-000000003002');
+
+UPDATE service_jobs SET port_name = 'Songkhla Anchorage', port_province = 'Songkhla',
+       contact_id = '99990000-0000-4000-8000-000000001202'
+WHERE id = '99990000-0000-4000-8000-000000003003';
+
+-- --- อุปกรณ์/ซีเรียลในใบงาน (ของเดิม tbl_service_detail 390 แถว) ----------------
+INSERT INTO service_job_equipment (id, job_id, code, name, serial_number, quantity, action) VALUES
+  ('99990000-0000-4000-8000-000000002301', '99990000-0000-4000-8000-000000003002',
+   '03-01-0002', 'HIK VISION NETWORK VIDEO RECORDER (NVR) DS-7604NI-K1/4P', 'D04974375', 1, 'install'),
+  ('99990000-0000-4000-8000-000000002302', '99990000-0000-4000-8000-000000003002',
+   '03-02-0004', 'Network Camera (CCTV) DS-2CD2021G1-I', 'D52433149', 1, 'install'),
+  ('99990000-0000-4000-8000-000000002303', '99990000-0000-4000-8000-000000003002',
+   '03-02-0004', 'Network Camera (CCTV) DS-2CD2021G1-I', 'D52433195', 1, 'install')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- เอกสารอ้างอิง (ของเดิม tbl_service_docs) ---------------------------------
+INSERT INTO service_job_documents (id, job_id, kind, number) VALUES
+  ('99990000-0000-4000-8000-000000002401', '99990000-0000-4000-8000-000000003002', 'quotation', 'QT-240079-1'),
+  ('99990000-0000-4000-8000-000000002402', '99990000-0000-4000-8000-000000003002', 'po', 'PO-SC-2024-077')
 ON CONFLICT (id) DO NOTHING;
 
 -- --- products / assignments --------------------------------------------------

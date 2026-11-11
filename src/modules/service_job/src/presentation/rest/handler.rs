@@ -90,6 +90,17 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
         .route("/report-templates", get(list_report_templates))
         .route("/job-orders/:id/report", get(get_report).put(save_report))
         .route("/job-orders/:id/report/submit", post(submit_report))
+        // รายละเอียดใบงาน: อุปกรณ์+serial และเอกสารอ้างอิง
+        .route("/job-orders/:id/equipment", post(add_equipment))
+        .route(
+            "/job-orders/:id/equipment/:equipment_id",
+            delete(remove_equipment),
+        )
+        .route("/job-orders/:id/documents", post(add_document))
+        .route(
+            "/job-orders/:id/documents/:document_id",
+            delete(remove_document),
+        )
         // F3 — วัสดุ/อะไหล่ผูกใบงาน (ตัดสต็อกจริงผ่าน inventory)
         .route(
             "/job-orders/:id/materials",
@@ -127,6 +138,12 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
             get(list_vessel_jobs).post(create_job),
         )
         .route("/vessels/:id/plans", post(create_plan))
+        // ผู้ติดต่อบนเรือ (ของเดิม con_name/tel/email)
+        .route(
+            "/vessels/:id/contacts",
+            get(list_contacts).post(create_contact),
+        )
+        .route("/vessels/:id/contacts/:contact_id", delete(delete_contact))
         .route(
             "/vessels/:id/suspensions",
             get(list_suspensions).post(create_suspension),
@@ -412,6 +429,93 @@ async fn add_waiver(
     Ok((
         StatusCode::CREATED,
         Json(state.service.add_waiver(id, cmd, &actor.username).await?),
+    ))
+}
+
+// ================================================================ contacts
+
+async fn list_contacts(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_contacts(id).await?))
+}
+
+async fn create_contact(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<CreateContactCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.add_contact(id, cmd).await?),
+    ))
+}
+
+async fn delete_contact(
+    State(state): State<AppState>,
+    Path((id, contact_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    state.service.remove_contact(id, contact_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// =============================================================== equipment
+
+async fn add_equipment(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<EquipmentInput>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .service
+                .add_equipment(id, cmd, &actor.username)
+                .await?,
+        ),
+    ))
+}
+
+async fn remove_equipment(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path((id, equipment_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(
+        state
+            .service
+            .remove_equipment(id, equipment_id, &actor.username)
+            .await?,
+    ))
+}
+
+// =============================================================== documents
+
+async fn add_document(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<DocumentInput>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.add_document(id, cmd, &actor.username).await?),
+    ))
+}
+
+async fn remove_document(
+    State(state): State<AppState>,
+    Extension(actor): Extension<RequestUser>,
+    Path((id, document_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(
+        state
+            .service
+            .remove_document(id, document_id, &actor.username)
+            .await?,
     ))
 }
 

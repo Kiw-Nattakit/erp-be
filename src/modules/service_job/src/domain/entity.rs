@@ -146,6 +146,11 @@ pub struct ServiceJob {
     pub priority: i16,
     pub description: Option<String>,
     pub remark: Option<String>,
+    /// ท่าเรือที่นัด (ของเดิมเก็บต่อใบงาน)
+    pub port_name: Option<String>,
+    pub port_province: Option<String>,
+    /// ผู้ติดต่อบนเรือที่ใช้ในใบงานนี้
+    pub contact_id: Option<Uuid>,
     pub due_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,
     pub eta: Option<DateTime<Utc>>,
@@ -184,6 +189,9 @@ impl ServiceJob {
             priority: 1,
             description: normalise(description),
             remark: None,
+            port_name: None,
+            port_province: None,
+            contact_id: None,
             due_date,
             end_date,
             eta: None,

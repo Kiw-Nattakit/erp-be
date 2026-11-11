@@ -1267,6 +1267,20 @@ paths:
                   type: string
                   enum: [survey, installation, uninstall, preventive_maintenance, corrective_maintenance]
                 description: { type: string, nullable: true }
+                remark: { type: string, nullable: true, description: หมายเหตุตอนสร้าง (ของเดิม remark_create) }
+                port_name: { type: string, nullable: true, example: PSB Jetty }
+                port_province: { type: string, nullable: true, example: Songkhla }
+                contact_id: { type: string, format: uuid, nullable: true }
+                equipment:
+                  type: array
+                  items: { $ref: '#/components/schemas/JobEquipmentInput' }
+                documents:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      kind: { type: string, enum: [quotation, po, contract] }
+                      number: { type: string }
                 priority: { type: integer, minimum: 0, maximum: 3, default: 1 }
                 due_date: { type: string, format: date, nullable: true }
                 end_date: { type: string, format: date, nullable: true }
@@ -1302,6 +1316,52 @@ paths:
       x-module: job_order
       responses:
         '201': { description: Created }
+
+  /api/v1/vessels/{id}/contacts:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: ผู้ติดต่อบนเรือ (ของเดิม con_name/con_tel/con_email)
+      x-module: job_order
+      responses:
+        '200':
+          description: Contacts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VesselContact' }
+    post:
+      tags: [service-jobs]
+      summary: เพิ่มผู้ติดต่อ (is_primary มีได้คนเดียว — ตั้งใหม่จะปลดคนเดิม)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, example: SAKSIT KHUNRUNG }
+                tel: { type: string, nullable: true }
+                email: { type: string, nullable: true }
+                is_primary: { type: boolean, default: false }
+      responses:
+        '201': { description: Created }
+
+  /api/v1/vessels/{id}/contacts/{contact_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: contact_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [service-jobs]
+      summary: ลบผู้ติดต่อ
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/vessels/{id}/suspensions:
     parameters:
@@ -1494,6 +1554,82 @@ paths:
       x-module: job_order
       responses:
         '201': { description: Created }
+
+  /api/v1/job-orders/{id}/equipment:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-jobs]
+      summary: เพิ่มอุปกรณ์/ซีเรียลในใบงาน (ของเดิม tbl_service_detail)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobEquipmentInput' }
+      responses:
+        '201':
+          description: Job detail (พร้อมรายการอุปกรณ์ล่าสุด)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '400': { description: VALIDATION_ERROR (ชื่อว่าง/จำนวน ≤ 0/action ไม่ถูกต้อง) }
+
+  /api/v1/job-orders/{id}/equipment/{equipment_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: equipment_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [service-jobs]
+      summary: ลบรายการอุปกรณ์
+      x-module: job_order
+      responses:
+        '200':
+          description: Job detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/job-orders/{id}/documents:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-jobs]
+      summary: เพิ่มเอกสารอ้างอิง (quotation / po / contract — ของเดิม tbl_service_docs)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, number]
+              properties:
+                kind: { type: string, enum: [quotation, po, contract] }
+                number: { type: string, example: QT-240079-1 }
+      responses:
+        '201':
+          description: Job detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '400': { description: VALIDATION_ERROR }
+
+  /api/v1/job-orders/{id}/documents/{document_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [service-jobs]
+      summary: ลบเอกสารอ้างอิง
+      x-module: job_order
+      responses:
+        '200':
+          description: Job detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
 
   /api/v1/job-orders/{id}/attachments:
     parameters:
@@ -2393,6 +2529,7 @@ components:
         flag: { type: string, nullable: true }
         gross_tonnage: { type: string, nullable: true }
         home_port: { type: string, nullable: true }
+        voip_no: { type: string, nullable: true, description: เบอร์ VoIP ของเรือ (ของเดิม copy ลงทุกใบ) }
         survey_required: { type: boolean, description: ต้อง Survey ก่อน Installation }
         is_active: { type: boolean }
 
@@ -2437,6 +2574,13 @@ components:
         - type: object
           properties:
             remark: { type: string, nullable: true }
+            port_name: { type: string, nullable: true, description: ท่าเรือที่นัด }
+            port_province: { type: string, nullable: true }
+            contact:
+              oneOf:
+                - $ref: '#/components/schemas/VesselContact'
+                - { type: 'null' }
+            vessel_voip_no: { type: string, nullable: true }
             eta: { type: string, format: date-time, nullable: true }
             etd: { type: string, format: date-time, nullable: true }
             created_by: { type: string }
@@ -2448,9 +2592,13 @@ components:
             products:
               type: array
               items: { type: string }
-            equipment: { type: array, items: { type: object } }
+            equipment:
+              type: array
+              items: { $ref: '#/components/schemas/JobEquipment' }
             assignments: { type: array, items: { type: object } }
-            documents: { type: array, items: { type: object } }
+            documents:
+              type: array
+              items: { $ref: '#/components/schemas/JobDocument' }
             attachments: { type: array, items: { type: object } }
             waivers: { type: array, items: { type: object } }
             history: { type: array, items: { type: object } }
@@ -2527,6 +2675,47 @@ components:
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    VesselContact:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        vessel_id: { type: string, format: uuid }
+        name: { type: string }
+        tel: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        is_primary: { type: boolean }
+
+    JobEquipment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sku_id: { type: string, format: uuid, nullable: true }
+        code: { type: string, nullable: true, example: 03-01-0002 }
+        name: { type: string, example: NVR HIK DS-7604 }
+        serial_number: { type: string, nullable: true }
+        quantity: { type: number, example: 1 }
+        action: { type: string, enum: [install, remove, replace, check] }
+        note: { type: string, nullable: true }
+
+    JobEquipmentInput:
+      type: object
+      required: [name]
+      properties:
+        sku_id: { type: string, format: uuid, nullable: true }
+        code: { type: string, nullable: true }
+        name: { type: string }
+        serial_number: { type: string, nullable: true }
+        quantity: { type: number, default: 1 }
+        action: { type: string, enum: [install, remove, replace, check], default: install }
+        note: { type: string, nullable: true }
+
+    JobDocument:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [quotation, po, contract] }
+        number: { type: string }
 
     JobMaterials:
       type: object

@@ -451,6 +451,22 @@ DELETE /api/v1/job-orders/:id/attachments/:aid     (ก่อนปิดงา�
 | ดูรายการ/ยอด | `GET /job-orders/:id/materials` + `JobDetail.materials` (`issued_total` / `returned_total` / `net_total`) — อ่านจาก ledger ไม่เก็บซ้ำ |
 | ไม่ให้เบิกงานที่จบแล้ว | `completed`/`cancel` → 400 |
 
+## 12.3b รายละเอียดใบงานตอนสร้าง — ปิดช่องว่างจากของเดิม (รอบที่ 19)
+
+ตรวจ fill-rate ของ `tbl_service` (69 ใบงาน) เทียบกับสิ่งที่ v2 เก็บได้ตอนสร้าง
+แล้วเติมสิ่งที่ระบบเดิมกรอกครบทุกใบแต่ยังขาด
+
+| ของเดิม | fill rate | เพิ่มเป็น |
+|---|---|---|
+| `tbl_service_detail` (อุปกรณ์ + serial + จำนวน) | **390 แถว / 68 ใบ** | `service_job_equipment` — ส่งได้ตอนสร้าง (`equipment[]`) + `POST/DELETE /job-orders/:id/equipment` · แสดงในแท็บ "อุปกรณ์/เอกสาร" |
+| `con_name`/`con_tel`/`con_email` | 69/69 | `vessel_contacts` (master ต่อเรือ) + `service_jobs.contact_id` · `GET/POST/DELETE /vessels/:id/contacts` · เลือกได้ตอนสร้าง · แสดงใน detail |
+| `port_name`/`port_province` | 69/69 | `service_jobs.port_name/port_province` (migration `m20240106_000002`) |
+| `voip_no` | 69/69 | `vessels.voip_no` (แสดงใน tree + detail) |
+| `remark_create` | 69/69 | `CreateJobCommand.remark` (เดิมส่งได้เฉพาะตอน update) |
+| `tbl_service_docs` (quote/po/con) | 3/69 | `service_job_documents` — `POST/DELETE /job-orders/:id/documents` (ตารางเดิมมีอยู่แล้วแต่ไม่มีทางเขียน) |
+
+ยังไม่ทำ (ตัดสินใจได้ทีหลัง): snapshot ข้อมูลลูกค้า/เรือ ณ วันปิดงาน (design §4 P4)
+
 ## 12.4 หลักฐานการตรวจ (รอบที่ 17)
 
 ```bash
@@ -474,6 +490,7 @@ submit รายงาน → ปิดงานได้ → detail มี repo
 
 | # | เรื่อง | สิ่งที่ต้องตัดสินใจก่อน |
 |---|---|---|
+| 0 | ~~อุปกรณ์/ผู้ติดต่อ/ท่าเรือ/voip_no/remark ตอนสร้าง~~ | ✅ ทำแล้วในรอบที่ 19 (ดู §12.3b) — เหลือแค่ snapshot master |
 | 1 | **ต้นทุนวัสดุต่องาน** | ระบบยังไม่มีราคาเลย: `skus` ไม่มี `cost_price`, `inventory_transactions` ไม่มี `unit_cost` → ต้องเลือกว่าจะเก็บราคามาตรฐานที่ SKU หรือ snapshot ราคา ณ วันเบิก (แนะนำอย่างหลัง เพื่อไม่ให้ต้นทุนย้อนหลังเปลี่ยน) |
 | 2 | **พิมพ์เอกสาร** (`print_job`, `print_pms`, `print_cm`, `print_report`, `print_atp_*`, `print_customer`) | ใช้ HTML/PDF ฝั่ง frontend หรือ server-side PDF? ต้องมี template ภาษาไทย + ฟอนต์ |
 | 3 | **Recurrence (PM รายเดือน/รายปี)** | เก็บ `recurrence_rule` (RRULE) หรือสร้าง planned หลายใบล่วงหน้า |

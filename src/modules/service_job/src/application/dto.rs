@@ -35,6 +35,8 @@ pub struct VesselView {
     pub flag: Option<String>,
     pub gross_tonnage: Option<String>,
     pub home_port: Option<String>,
+    /// เบอร์ VoIP ของเรือ (ของเดิม copy ลงทุกใบงาน)
+    pub voip_no: Option<String>,
     pub survey_required: bool,
     pub is_active: bool,
 }
@@ -107,6 +109,13 @@ pub struct JobDetailView {
     #[serde(flatten)]
     pub summary: JobSummaryView,
     pub remark: Option<String>,
+    /// ท่าเรือที่นัด (ของเดิม `port_name`/`port_province` ต่อใบ)
+    pub port_name: Option<String>,
+    pub port_province: Option<String>,
+    /// ผู้ติดต่อบนเรือที่ใช้ในใบงานนี้
+    pub contact: Option<ContactView>,
+    /// เบอร์ VoIP ของเรือ (อ่านจาก vessel)
+    pub vessel_voip_no: Option<String>,
     pub eta: Option<DateTime<Utc>>,
     pub etd: Option<DateTime<Utc>>,
     pub created_by: String,
@@ -131,10 +140,24 @@ pub struct JobDetailView {
 #[derive(Debug, Clone, Serialize)]
 pub struct EquipmentView {
     pub id: Uuid,
+    pub sku_id: Option<Uuid>,
+    pub code: Option<String>,
     pub name: String,
     pub serial_number: Option<String>,
     pub quantity: f64,
+    /// install | remove | replace | check
     pub action: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContactView {
+    pub id: Uuid,
+    pub vessel_id: Uuid,
+    pub name: String,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_primary: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -283,6 +306,13 @@ pub struct CreateJobCommand {
     pub project_id: Uuid,
     pub work_type: String,
     pub description: Option<String>,
+    /// หมายเหตุตอนสร้าง (ของเดิม `remark_create` — กรอกครบทุกใบ)
+    pub remark: Option<String>,
+    /// ท่าเรือที่นัด (ของเดิม `port_name`/`port_province`)
+    pub port_name: Option<String>,
+    pub port_province: Option<String>,
+    /// ผู้ติดต่อบนเรือ (ต้องเป็นของเรือลำนี้)
+    pub contact_id: Option<Uuid>,
     #[serde(default)]
     pub priority: Option<i16>,
     pub due_date: Option<NaiveDate>,
@@ -293,6 +323,12 @@ pub struct CreateJobCommand {
     pub products: Vec<String>,
     #[serde(default)]
     pub assignments: Vec<AssignmentInput>,
+    /// อุปกรณ์ที่ติดตั้ง/ถอดในใบนี้ (ของเดิม `tbl_service_detail`)
+    #[serde(default)]
+    pub equipment: Vec<EquipmentInput>,
+    /// เอกสารอ้างอิง (ของเดิม `tbl_service_docs`)
+    #[serde(default)]
+    pub documents: Vec<DocumentInput>,
     /// true = ยอมให้สร้าง/นัดงานทับช่วงที่เรือถูกระงับ (admin)
     #[serde(default)]
     pub override_suspension: bool,
@@ -322,9 +358,40 @@ pub struct AssignmentInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct EquipmentInput {
+    pub sku_id: Option<Uuid>,
+    pub code: Option<String>,
+    pub name: String,
+    pub serial_number: Option<String>,
+    pub quantity: Option<f64>,
+    /// install | remove | replace | check (default install)
+    pub action: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DocumentInput {
+    /// quotation | po | contract
+    pub kind: String,
+    pub number: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateContactCommand {
+    pub name: String,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    #[serde(default)]
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct UpdateJobCommand {
     pub description: Option<String>,
     pub remark: Option<String>,
+    pub port_name: Option<String>,
+    pub port_province: Option<String>,
+    pub contact_id: Option<Uuid>,
     pub priority: Option<i16>,
     pub due_date: Option<NaiveDate>,
     pub end_date: Option<NaiveDate>,

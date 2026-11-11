@@ -680,3 +680,32 @@ Demo users (ยัง hardcode อยู่ใน `main.rs`): `admin/admin123`, 
 - **`inventory_levels` ไม่มี FK** ไปที่ `skus`/`warehouses` ใน migration เดิม → เพิ่ม FK ใน P1.5 จะช่วยกันข้อมูลกำพร้า
 - **frontend bundle 1.23 MB** (ยังไม่ code-split) → ควรทำ dynamic import ตอนทำ P2
 - ~~`.git` track `target/` 20,147 ไฟล์~~ → ✅ แก้แล้ว (untrack + ล้าง history; repo เหลือ 520 KB)
+
+---
+
+## 2.19 รอบที่ 18 — ปิดช่องว่าง "รายละเอียดตอนสร้างใบงาน" (§12.3b)
+
+ตรวจ `tbl_service` 69 ใบงานของระบบเดิม (fill-rate รายคอลัมน์) เทียบกับสิ่งที่ v2 เก็บได้
+ตอนสร้าง → เติม 6 อย่างที่ของจริงกรอกครบแต่ยังขาด
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | migration: `service_jobs.port_name/port_province/contact_id`, `vessels.voip_no` | `m20240106_000002_job_detail_fields` |
+| 2 | `CreateJobCommand` รับ `remark`, `port_name`, `port_province`, `contact_id`, `equipment[]`, `documents[]` | `service_job/application/dto.rs`, `application/service.rs` |
+| 3 | ผู้ติดต่อบนเรือ: `GET/POST /vessels/:id/contacts`, `DELETE .../:contact_id` (is_primary มีคนเดียว) | `presentation/rest/handler.rs`, `infrastructure/db/mod.rs` |
+| 4 | อุปกรณ์/ซีเรียล: `POST /job-orders/:id/equipment`, `DELETE .../:equipment_id` (ตรวจชื่อ/จำนวน/action) | เหมือนข้างบน |
+| 5 | เอกสารอ้างอิง: `POST /job-orders/:id/documents`, `DELETE .../:document_id` (quotation/po/contract) | เหมือนข้างบน |
+| 6 | `JobDetail` เพิ่ม `port_name`, `port_province`, `contact`, `vessel_voip_no` + `EquipmentView` มี `code/sku_id/note` | `service_job/infrastructure/db/mod.rs` |
+| 7 | UI: ฟอร์มสร้างใบงานมีหมายเหตุ/ท่าเรือ/ผู้ติดต่อ/อุปกรณ์, drawer มีแท็บอุปกรณ์+เอกสาร, ปุ่มจัดการผู้ติดต่อที่หน้าเรือ | `central-api-frontend/src/components/ServiceJob/*` |
+| 8 | seed: ผู้ติดต่อ 2 ราย, voip_no, port/contact ของใบตัวอย่าง, อุปกรณ์ 3 รายการ + เอกสาร 2 ใบ | `scripts/seed_demo.sql` |
+| 9 | smoke: เพิ่มขั้น "ผู้ติดต่อ" + "สร้างใบงานพร้อมรายละเอียดครบ" + add/delete equipment/documents (15 ขั้น) | `scripts/smoke_service_job.sh` |
+| 10 | openapi: 6 path ใหม่ + schema `VesselContact`/`JobEquipment`/`JobEquipmentInput`/`JobDocument` | `openapi.yaml` |
+
+**ผลตรวจรอบที่ 18** (PostgreSQL 16, DB ใหม่)
+```bash
+cargo test --workspace      # 102 passed (+3: validate equipment/document/trim)
+cargo clippy --workspace --all-targets -- -D warnings   # 0
+cargo fmt --check           # clean
+scripts/smoke_service_job.sh                            # ALL SERVICE JOB SMOKE CHECKS PASSED (15 steps)
+# frontend: tsc -b 0 · oxlint 0 · npm run build ผ่าน
+```
