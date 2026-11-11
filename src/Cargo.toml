@@ -43,7 +43,7 @@ hex = "0.4"
 
 # Modules
 inventory = { path = "./modules/inventory" }
-job_order = { path = "./modules/job_order" }
+service_job = { path = "./modules/service_job" }
 data_center = { path = "./modules/data_center" }
 hrm = { path = "./modules/hrm" }
 common = { path = "./common" }

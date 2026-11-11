@@ -17,3 +17,6 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Uploaded files (service job attachments)
+/storage/

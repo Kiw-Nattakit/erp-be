@@ -284,7 +284,11 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
     if path.starts_with("/api/modules/hrm") {
         return Some("hrm");
     }
-    if path.starts_with("/api/modules/job-orders") {
+    // Service Job Order v2 (Working Tree / Calendar / Process board)
+    if path.starts_with("/api/v1/job-orders")
+        || path.starts_with("/api/v1/groups")
+        || path.starts_with("/api/v1/vessels")
+    {
         return Some("job_order");
     }
     if path.starts_with("/api/modules/data-centers") {

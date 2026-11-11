@@ -1,24 +1,21 @@
 [package]
-name = "job_order"
+name = "service_job"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-thiserror = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-async-trait = "0.1"
+thiserror = "1"
 common = { path = "../../common" }
-# ตัดสต็อกเมื่อเบิกอะไหล่ต่อใบสั่งงาน
+# เบิก/คืนวัสดุผูกใบงาน (ตัดสต็อกจริง) — ใช้ ledger ของโมดูล inventory
 inventory = { path = "../inventory" }
-
-# SeaORM
 sea-orm = { version = "0.12", features = ["runtime-tokio-native-tls", "sqlx-postgres", "uuid", "chrono"] }
-
-# Axum
-axum = "0.7"
+async-trait = "0.1"
+axum = { version = "0.7", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "trace"] }
-tokio = { version = "1", features = ["full"] }
+tracing = "0.1"

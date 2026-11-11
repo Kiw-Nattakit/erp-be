@@ -217,7 +217,7 @@ pub async fn get_system_overview(
             (SELECT COUNT(*) FROM inventory_levels WHERE quantity <= reorder_point) AS low_stock_lines,
             (SELECT COUNT(*) FROM inventory_levels WHERE quantity <= 0)             AS out_of_stock_lines,
             (SELECT COUNT(*) FROM skus WHERE is_active)                            AS sku_count,
-            (SELECT COUNT(*) FROM job_orders)                                      AS job_orders,
+            (SELECT COUNT(*) FROM service_jobs WHERE status <> 'cancel')            AS job_orders,
             (SELECT COUNT(*) FROM data_centers)                                    AS data_centers,
             (SELECT COUNT(*) FROM employees)                                       AS employees,
             (SELECT COALESCE(SUM(capacity), 0) FROM data_centers)                   AS total_capacity,
@@ -360,11 +360,14 @@ pub async fn get_job_order_report(
         &db,
         r#"
         SELECT
-            (SELECT COUNT(*) FROM job_orders) AS total_orders,
-            (SELECT COUNT(*) FROM job_orders
-              WHERE due_date < CURRENT_DATE AND status IN ('pending','in_progress')) AS overdue,
-            (SELECT COUNT(*) FROM job_orders
-              WHERE assignee_id IS NULL AND status IN ('pending','in_progress')) AS unassigned
+            (SELECT COUNT(*) FROM service_jobs WHERE status <> 'cancel') AS total_orders,
+            (SELECT COUNT(*) FROM service_jobs
+              WHERE due_date < CURRENT_DATE
+                AND status NOT IN ('completed','cancel')) AS overdue,
+            (SELECT COUNT(*) FROM service_jobs j
+              WHERE j.status NOT IN ('completed','cancel','planned')
+                AND NOT EXISTS (
+                    SELECT 1 FROM service_job_assignments a WHERE a.job_id = j.id)) AS unassigned
         "#,
     )
     .await?;
@@ -374,28 +377,33 @@ pub async fn get_job_order_report(
 
     let status_rows = rows(
         &db,
-        "SELECT status, COUNT(*) AS count FROM job_orders GROUP BY status",
+        "SELECT status, COUNT(*) AS count FROM service_jobs WHERE status <> 'cancel' GROUP BY status",
     )
     .await?;
 
     let priority_rows = rows(
         &db,
-        "SELECT priority, COUNT(*) AS count FROM job_orders GROUP BY priority ORDER BY priority",
+        "SELECT priority, COUNT(*) AS count FROM service_jobs GROUP BY priority ORDER BY priority",
     )
     .await?;
 
     let order_rows = rows(
         &db,
         r#"
-        SELECT id::text AS id,
-               order_number,
-               title,
-               status,
-               priority,
-               assignee_id::text AS assignee_id,
-               to_char(due_date, 'YYYY-MM-DD') AS due_date
-        FROM job_orders
-        ORDER BY created_at DESC
+        SELECT j.id::text AS id,
+               COALESCE(j.job_no, j.plan_no, '') AS order_number,
+               COALESCE(j.description, j.work_type) AS title,
+               j.status,
+               j.priority,
+               (SELECT COALESCE(a.member_name, a.employee_id::text)
+                  FROM service_job_assignments a
+                 WHERE a.job_id = j.id
+                 ORDER BY a.created_at
+                 LIMIT 1) AS assignee_id,
+               to_char(j.due_date, 'YYYY-MM-DD') AS due_date
+        FROM service_jobs j
+        WHERE j.status <> 'cancel'
+        ORDER BY j.created_at DESC
         LIMIT 200
         "#,
     )

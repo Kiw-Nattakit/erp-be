@@ -1,7 +1,7 @@
 //! Central API - Modular Rust Backend with DDD
 //!
 //! Architecture:
-//! - Modules: inventory, job_order, data_center, hrm, warehouse, sku, supplier, purchase
+//! - Modules: inventory, service_job, data_center, hrm, warehouse, sku, supplier, purchase
 //! - Central API: Read-only reports
 //! - JWT Authentication
 //! - CORS Configuration for frontend access
@@ -33,9 +33,9 @@ use inventory::infrastructure::PostgresInventoryRepository;
 use inventory::presentation::create_router as inventory_router;
 use inventory::presentation::create_v1_router as inventory_v1_router;
 
-use job_order::infrastructure::PostgresJobOrderRepository;
-use job_order::presentation::create_router as job_order_router;
-use job_order::JobOrderService;
+use service_job::infrastructure::PostgresServiceJobRepository;
+use service_job::presentation::create_router as service_job_router;
+use service_job::ServiceJobService;
 
 use data_center::infrastructure::PostgresDataCenterRepository;
 use data_center::presentation::create_router as data_center_router;
@@ -156,7 +156,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Existing repositories
     let inventory_repo = PostgresInventoryRepository::new(db.clone());
-    let job_order_repo = PostgresJobOrderRepository::new(db.clone());
+    let service_job_repo = PostgresServiceJobRepository::new(db.clone());
     let data_center_repo = PostgresDataCenterRepository::new(db.clone());
     let hrm_employee_repo = PostgresEmployeeRepository::new(db.clone());
 
@@ -210,11 +210,32 @@ async fn main() -> anyhow::Result<()> {
 
     // Routes
     let inventory_routes = inventory_router(inventory_repo.clone());
-    let job_order_service = std::sync::Arc::new(JobOrderService::with_stock(
-        job_order_repo.clone(),
-        db.clone(),
-    ));
-    let job_order_routes = job_order_router(job_order_service);
+    let service_job_service = std::sync::Arc::new(ServiceJobService::new(std::sync::Arc::new(
+        service_job_repo.clone(),
+    )));
+    let service_job_routes = service_job_router(service_job_service.clone());
+
+    // การระงับบริการอยู่ที่ระดับ "เรือ" — scheduler อัปเดต scheduled→active→ended
+    // ทุก 60 วินาที (ของเดิมใช้ cron `Schedule::check_suspend`); สถานะที่แสดงจริง
+    // ยังคำนวณจากวันที่อีกชั้นเพื่อไม่ให้ค้างค่า
+    {
+        let scheduler = service_job_service.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                match scheduler.run_suspension_scheduler().await {
+                    Ok((started, ended)) if started + ended > 0 => {
+                        info!("vessel suspension: started={started} ended={ended}");
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!("vessel suspension scheduler failed: {error}");
+                    }
+                }
+            }
+        });
+    }
     let data_center_routes = data_center_router(data_center_repo.clone());
     let hrm_routes = hrm_router(
         db.clone(),
@@ -305,7 +326,6 @@ async fn main() -> anyhow::Result<()> {
     let protected_routes = Router::new()
         .route("/api/auth/me", get(me))
         .nest("/api/modules/inventory", inventory_routes)
-        .nest("/api/modules/job-orders", job_order_routes)
         .nest("/api/modules/data-centers", data_center_routes)
         .nest("/api/modules/hrm", hrm_routes)
         // New API v1 routes
@@ -315,6 +335,8 @@ async fn main() -> anyhow::Result<()> {
         .nest("/api/v1/purchase", purchase_routes)
         .nest("/api/v1/transfers", transfer_routes)
         .nest("/api/v1/inventory", inventory_v1_routes)
+        // Service Job Order v2 (Working Tree + Calendar + Process board)
+        .nest("/api/v1", service_job_routes)
         .nest("/api/reports", report_routes)
         // จัดการผู้ใช้/สิทธิ์ — admin เท่านั้น (guard ใน auth::require_module)
         .nest("/api/users", users_routes)

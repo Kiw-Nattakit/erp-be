@@ -1,4 +1,4 @@
-//! REST API module
+//! REST presentation
 
 pub mod handler;
 

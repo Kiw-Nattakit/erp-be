@@ -1,4 +1,4 @@
-//! Presentation Layer
+//! Presentation layer
 
 pub mod rest;
 

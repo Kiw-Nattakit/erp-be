@@ -1,0 +1,1026 @@
+//! Application service — กติกาธุรกิจทั้งหมดของ Service Job
+//!
+//! จุดสำคัญ:
+//! - สร้างงาน/นัดได้ทั้งจาก Working Tree (ระบุ vessel) และจาก Calendar — ใช้ฟังก์ชันเดียวกัน
+//! - Survey gate ตรวจที่ขั้น `approve` ของงาน `installation`
+//! - ปิดงาน (`wait → completed`) ต้องมีไฟล์แนบอย่างน้อย 1 ไฟล์
+//! - การระงับอยู่ที่ระดับเรือ: สร้าง/เลื่อนงานที่ทับช่วงระงับต้องมีสิทธิ์ override
+
+use std::sync::Arc;
+
+use chrono::{Datelike, Utc};
+use inventory::application::stock_service::{
+    self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError,
+};
+use uuid::Uuid;
+
+use crate::application::dto::*;
+use crate::domain::{
+    DomainError, JobAction, JobStatus, ReportStatus, ReportTemplate, ServiceJob, WorkType,
+};
+use crate::infrastructure::PostgresServiceJobRepository;
+
+const SURVEY_RULE: &str = "installation_requires_survey";
+
+/// reference type ที่เขียนลง ledger ของ inventory เมื่อเบิก/คืนวัสดุให้ใบงาน
+pub const MATERIAL_REFERENCE_TYPE: &str = "SERVICE_JOB";
+
+#[derive(Clone)]
+pub struct ServiceJobService {
+    repo: Arc<PostgresServiceJobRepository>,
+}
+
+impl ServiceJobService {
+    pub fn new(repo: Arc<PostgresServiceJobRepository>) -> Self {
+        Self { repo }
+    }
+
+    // ================================================================= groups
+    pub async fn create_group(&self, cmd: CreateGroupCommand) -> Result<GroupView, DomainError> {
+        if cmd.code.trim().is_empty() || cmd.name.trim().is_empty() {
+            return Err(DomainError::Validation("code/name ห้ามว่าง".to_string()));
+        }
+        Ok(self.repo.insert_group(&cmd).await?)
+    }
+
+    pub async fn list_groups(&self, q: Option<&str>) -> Result<Vec<GroupView>, DomainError> {
+        Ok(self.repo.list_groups(q).await?)
+    }
+
+    // ================================================================ vessels
+    pub async fn create_vessel(
+        &self,
+        group_id: Uuid,
+        cmd: CreateVesselCommand,
+    ) -> Result<VesselView, DomainError> {
+        if self.repo.get_group(group_id).await?.is_none() {
+            return Err(DomainError::NotFound(format!("group {group_id}")));
+        }
+        if cmd.code.trim().is_empty() || cmd.name.trim().is_empty() {
+            return Err(DomainError::Validation("code/name ห้ามว่าง".to_string()));
+        }
+        Ok(self.repo.insert_vessel(group_id, &cmd).await?)
+    }
+
+    pub async fn list_vessels(&self, group_id: Uuid) -> Result<Vec<VesselView>, DomainError> {
+        Ok(self.repo.list_vessels(group_id).await?)
+    }
+
+    pub async fn get_vessel(&self, id: Uuid) -> Result<VesselView, DomainError> {
+        self.repo
+            .get_vessel(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("vessel {id}")))
+    }
+
+    pub async fn update_vessel(
+        &self,
+        id: Uuid,
+        cmd: UpdateVesselCommand,
+    ) -> Result<VesselView, DomainError> {
+        Ok(self.repo.update_vessel(id, &cmd).await?)
+    }
+
+    // =============================================================== projects
+    pub async fn create_project(
+        &self,
+        vessel_id: Uuid,
+        cmd: CreateProjectCommand,
+    ) -> Result<ProjectView, DomainError> {
+        if self.repo.get_vessel(vessel_id).await?.is_none() {
+            return Err(DomainError::NotFound(format!("vessel {vessel_id}")));
+        }
+        if cmd.code.trim().is_empty() {
+            return Err(DomainError::Validation("Project Code ห้ามว่าง".to_string()));
+        }
+        if let (Some(start), Some(end)) = (cmd.agreement_start, cmd.agreement_end) {
+            if end < start {
+                return Err(DomainError::Validation(
+                    "agreement_end ต้องไม่น้อยกว่า agreement_start".to_string(),
+                ));
+            }
+        }
+        Ok(self.repo.insert_project(vessel_id, &cmd).await?)
+    }
+
+    pub async fn list_projects(&self, vessel_id: Uuid) -> Result<Vec<ProjectView>, DomainError> {
+        Ok(self.repo.list_projects(vessel_id).await?)
+    }
+
+    // =================================================================== jobs
+    pub async fn create_job(
+        &self,
+        vessel_id: Uuid,
+        cmd: CreateJobCommand,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let vessel = self.get_vessel(vessel_id).await?;
+        let project = self
+            .repo
+            .get_project(cmd.project_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("project {}", cmd.project_id)))?;
+
+        if project.vessel_id != vessel_id {
+            return Err(DomainError::Validation(
+                "Project Code นี้ไม่ได้อยู่กับเรือลำนี้".to_string(),
+            ));
+        }
+
+        let work_type = WorkType::parse(&cmd.work_type).ok_or_else(|| {
+            DomainError::Validation(format!("work_type ไม่ถูกต้อง: {}", cmd.work_type))
+        })?;
+
+        self.ensure_not_suspended(
+            vessel_id,
+            cmd.due_date,
+            cmd.end_date,
+            cmd.override_suspension,
+            &vessel.name,
+        )
+        .await?;
+
+        let job_no = self.next_job_no().await?;
+        let mut job = ServiceJob::new_job(
+            job_no,
+            project.id,
+            vessel.id,
+            vessel.group_id,
+            work_type,
+            cmd.description.clone(),
+            cmd.due_date,
+            cmd.end_date,
+            actor.to_string(),
+        )?;
+        job.priority = cmd.priority.unwrap_or(1);
+
+        self.repo
+            .insert_job(
+                &job,
+                job.priority,
+                cmd.eta,
+                cmd.etd,
+                &cmd.products,
+                &cmd.assignments,
+            )
+            .await?;
+        self.repo
+            .add_history(
+                job.id,
+                None,
+                Some(job.status.as_str()),
+                "create",
+                actor,
+                None,
+            )
+            .await?;
+
+        self.detail(job.id).await
+    }
+
+    pub async fn create_plan(
+        &self,
+        vessel_id: Uuid,
+        cmd: CreatePlanCommand,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let vessel = self.get_vessel(vessel_id).await?;
+        let project = self
+            .repo
+            .get_project(cmd.project_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("project {}", cmd.project_id)))?;
+        if project.vessel_id != vessel_id {
+            return Err(DomainError::Validation(
+                "Project Code นี้ไม่ได้อยู่กับเรือลำนี้".to_string(),
+            ));
+        }
+
+        let work_type = WorkType::parse(&cmd.work_type).ok_or_else(|| {
+            DomainError::Validation(format!("work_type ไม่ถูกต้อง: {}", cmd.work_type))
+        })?;
+
+        self.ensure_not_suspended(
+            vessel_id,
+            cmd.due_date,
+            cmd.end_date,
+            cmd.override_suspension,
+            &vessel.name,
+        )
+        .await?;
+
+        let plan_no = self.next_plan_no().await?;
+        let plan = ServiceJob::new_plan(
+            plan_no,
+            project.id,
+            vessel.id,
+            vessel.group_id,
+            work_type,
+            cmd.description.clone(),
+            cmd.due_date,
+            cmd.end_date,
+            actor.to_string(),
+        )?;
+
+        self.repo
+            .insert_job(&plan, 1, None, None, &cmd.products, &cmd.assignments)
+            .await?;
+        self.repo
+            .add_history(
+                plan.id,
+                None,
+                Some(plan.status.as_str()),
+                "plan",
+                actor,
+                None,
+            )
+            .await?;
+
+        self.detail(plan.id).await
+    }
+
+    /// แผนงาน → ใบงานจริง (ออกเลขใบงาน + เริ่มที่สถานะ created)
+    pub async fn convert_plan(&self, id: Uuid, actor: &str) -> Result<JobDetailView, DomainError> {
+        let mut job = self.get_job_or_404(id).await?;
+        let job_no = self.next_job_no().await?;
+        let from = job.status.as_str().to_string();
+        job.convert_plan(job_no.clone())?;
+        self.repo.persist_job(&job).await?;
+        self.repo
+            .add_history(
+                id,
+                Some(&from),
+                Some(job.status.as_str()),
+                "convert",
+                actor,
+                Some(&format!("job_no {job_no}")),
+            )
+            .await?;
+        self.detail(id).await
+    }
+
+    pub async fn list_jobs(&self, query: JobListQuery) -> Result<PaginatedJobs, DomainError> {
+        Ok(self.repo.list_jobs(&query).await?)
+    }
+
+    pub async fn stats(
+        &self,
+        group_id: Option<Uuid>,
+        vessel_id: Option<Uuid>,
+    ) -> Result<StatsView, DomainError> {
+        Ok(self.repo.stats(group_id, vessel_id).await?)
+    }
+
+    pub async fn calendar(
+        &self,
+        query: CalendarQuery,
+    ) -> Result<Vec<CalendarEventView>, DomainError> {
+        Ok(self.repo.calendar(&query).await?)
+    }
+
+    pub async fn detail(&self, id: Uuid) -> Result<JobDetailView, DomainError> {
+        self.repo
+            .job_detail(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("job {id}")))
+    }
+
+    /// Working Tree: Group → Vessel → Project → Jobs
+    ///
+    /// `q` ค้นได้ทั้งชื่อ group / vessel / project code / เลขใบงาน / รายละเอียด
+    /// (แสดงทั้งกิ่งถ้าตัวแม่ตรง เพื่อให้เห็นบริบท) — กิ่งที่ไม่ตรงจะถูกตัดออก
+    pub async fn tree(&self, q: Option<&str>) -> Result<Vec<GroupNodeView>, DomainError> {
+        let needle = q.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty());
+        let groups = self.repo.list_groups(q).await?;
+
+        // ค้นแบบเจาะลึก: ต้องดึงทุก group เมื่อมี q แล้วกรองเอง (list_groups กรองแค่ group)
+        let groups = if needle.is_some() {
+            self.repo.list_groups(None).await?
+        } else {
+            groups
+        };
+
+        let mut nodes = Vec::with_capacity(groups.len());
+        for group in groups {
+            let group_hit = matches(&needle, &[&group.code, &group.name]);
+            let vessels = self.repo.list_vessels(group.id).await?;
+            let mut vessel_nodes = Vec::with_capacity(vessels.len());
+
+            for vessel in vessels {
+                let vessel_hit = group_hit
+                    || matches(
+                        &needle,
+                        &[
+                            &vessel.code,
+                            &vessel.name,
+                            vessel.imo.as_deref().unwrap_or_default(),
+                            vessel.mmsi.as_deref().unwrap_or_default(),
+                        ],
+                    );
+                let projects = self.repo.list_projects(vessel.id).await?;
+                let mut project_nodes = Vec::with_capacity(projects.len());
+
+                for project in projects {
+                    let project_hit = vessel_hit || matches(&needle, &[&project.code]);
+                    let jobs = self.repo.jobs_of_project(project.id).await?;
+                    let jobs = if needle.is_none() || project_hit {
+                        jobs
+                    } else {
+                        jobs.into_iter()
+                            .filter(|job| {
+                                matches(
+                                    &needle,
+                                    &[
+                                        job.job_no.as_deref().unwrap_or_default(),
+                                        job.plan_no.as_deref().unwrap_or_default(),
+                                        job.description.as_deref().unwrap_or_default(),
+                                    ],
+                                )
+                            })
+                            .collect()
+                    };
+                    if jobs.is_empty() && (needle.is_some() && !project_hit) {
+                        continue;
+                    }
+                    project_nodes.push(ProjectNodeView { project, jobs });
+                }
+
+                if project_nodes.is_empty() && needle.is_some() && !vessel_hit {
+                    continue;
+                }
+                vessel_nodes.push(VesselNodeView {
+                    open_jobs: self.repo.count_open_jobs(vessel.id).await?,
+                    suspended: self.repo.current_suspension(vessel.id).await?,
+                    vessel,
+                    projects: project_nodes,
+                });
+            }
+
+            if vessel_nodes.is_empty() && needle.is_some() && !group_hit {
+                continue;
+            }
+            nodes.push(GroupNodeView {
+                group,
+                vessels: vessel_nodes,
+            });
+        }
+
+        Ok(nodes)
+    }
+
+    pub async fn transition(
+        &self,
+        id: Uuid,
+        action: JobAction,
+        actor: &str,
+        reason: Option<String>,
+    ) -> Result<JobDetailView, DomainError> {
+        let mut job = self.get_job_or_404(id).await?;
+        let from = job.status;
+
+        match action {
+            JobAction::Approve => self.check_survey_gate(&job).await?,
+            JobAction::Complete => {
+                let attachments = self.repo.count_attachments(id).await? as usize;
+                job.ensure_can_complete(attachments)?;
+                // ถ้าเริ่มกรอกรายงานแล้ว ต้องกด "ส่งรายงาน" ให้เรียบร้อยก่อนปิดงาน
+                if let Some(report) = self.repo.get_report(id).await? {
+                    if ReportStatus::parse(&report.status) != Some(ReportStatus::Submitted) {
+                        return Err(DomainError::ReportIncomplete {
+                            missing: vec!["รายงานผลยังไม่ถูกส่ง (status=draft)".to_string()],
+                        });
+                    }
+                }
+            }
+            JobAction::Return if reason.as_deref().unwrap_or("").trim().is_empty() => {
+                return Err(DomainError::Validation("การตีกลับต้องระบุเหตุผล".to_string()))
+            }
+            _ => {}
+        }
+
+        let to = job.transition(action)?;
+        self.repo.persist_job(&job).await?;
+        self.repo.set_stage(id, action, actor).await?;
+        self.repo
+            .add_history(
+                id,
+                Some(from.as_str()),
+                Some(to.as_str()),
+                action.as_str(),
+                actor,
+                reason.as_deref(),
+            )
+            .await?;
+
+        self.detail(id).await
+    }
+
+    pub async fn update_job(
+        &self,
+        id: Uuid,
+        cmd: UpdateJobCommand,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let mut job = self.get_job_or_404(id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::InvalidTransition {
+                from: job.status.as_str().to_string(),
+                to: "update".to_string(),
+            });
+        }
+
+        let vessel = self.get_vessel(job.vessel_id).await?;
+        self.ensure_not_suspended(
+            job.vessel_id,
+            cmd.due_date.or(job.due_date),
+            cmd.end_date.or(job.end_date),
+            cmd.override_suspension,
+            &vessel.name,
+        )
+        .await?;
+
+        let rescheduled = cmd.due_date.is_some() || cmd.end_date.is_some();
+
+        if let Some(description) = cmd.description {
+            job.description = Some(description).filter(|v| !v.trim().is_empty());
+        }
+        if let Some(remark) = cmd.remark {
+            job.remark = Some(remark).filter(|v| !v.trim().is_empty());
+        }
+        if let Some(priority) = cmd.priority {
+            job.priority = priority;
+        }
+        if let Some(eta) = cmd.eta {
+            job.eta = Some(eta);
+        }
+        if let Some(etd) = cmd.etd {
+            job.etd = Some(etd);
+        }
+        let due = cmd.due_date.or(job.due_date);
+        let end = cmd.end_date.or(job.end_date);
+        job.reschedule(due, end)?;
+
+        self.repo.persist_job(&job).await?;
+        self.repo
+            .add_history(
+                id,
+                None,
+                None,
+                if rescheduled { "reschedule" } else { "update" },
+                actor,
+                None,
+            )
+            .await?;
+
+        self.detail(id).await
+    }
+
+    // ============================================================ attachments
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_attachment(
+        &self,
+        job_id: Uuid,
+        kind: &str,
+        file_name: &str,
+        file_path: &str,
+        mime_type: Option<&str>,
+        size_bytes: i64,
+        actor: &str,
+    ) -> Result<AttachmentView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation("งานจบแล้ว เพิ่มไฟล์ไม่ได้".to_string()));
+        }
+        Ok(self
+            .repo
+            .insert_attachment(
+                job_id, kind, file_name, file_path, mime_type, size_bytes, actor,
+            )
+            .await?)
+    }
+
+    pub async fn list_attachments(&self, job_id: Uuid) -> Result<Vec<AttachmentView>, DomainError> {
+        Ok(self.repo.list_attachments(job_id).await?)
+    }
+
+    pub async fn find_attachment(
+        &self,
+        job_id: Uuid,
+        attachment_id: Uuid,
+    ) -> Result<(String, Option<String>, String), DomainError> {
+        self.repo
+            .find_attachment(job_id, attachment_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("attachment {attachment_id}")))
+    }
+
+    pub async fn delete_attachment(
+        &self,
+        job_id: Uuid,
+        attachment_id: Uuid,
+    ) -> Result<(), DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status == JobStatus::Completed {
+            return Err(DomainError::Validation("งานปิดแล้ว ลบไฟล์ไม่ได้".to_string()));
+        }
+        if !self.repo.delete_attachment(job_id, attachment_id).await? {
+            return Err(DomainError::NotFound(format!("attachment {attachment_id}")));
+        }
+        Ok(())
+    }
+
+    // ================================================================= reports
+    /// รายการ template รายงานผล (5 ชุดเดิม + ที่เพิ่มภายหลัง)
+    pub async fn report_templates(&self) -> Result<Vec<ReportTemplate>, DomainError> {
+        Ok(self.repo.list_report_templates().await?)
+    }
+
+    pub async fn get_report(&self, job_id: Uuid) -> Result<Option<ReportView>, DomainError> {
+        self.get_job_or_404(job_id).await?;
+        Ok(self.repo.get_report(job_id).await?)
+    }
+
+    /// บันทึกร่างรายงาน (สร้างหรือแก้ไข) — ยังไม่เปลี่ยนสถานะงาน
+    pub async fn save_report(
+        &self,
+        job_id: Uuid,
+        cmd: SaveReportCommand,
+        actor: &str,
+    ) -> Result<ReportView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation(
+                "งานจบแล้ว แก้ไขรายงานไม่ได้".to_string(),
+            ));
+        }
+        if let Some(existing) = self.repo.get_report(job_id).await? {
+            if ReportStatus::parse(&existing.status) == Some(ReportStatus::Submitted) {
+                return Err(DomainError::ReportAlreadySubmitted);
+            }
+        }
+
+        let template_key = match cmd.template_key.clone() {
+            Some(key) => key,
+            None => self.infer_template_key(&job).await?.ok_or_else(|| {
+                DomainError::Validation(
+                    "ต้องระบุ template_key (ดู GET /api/v1/report-templates)".to_string(),
+                )
+            })?,
+        };
+
+        let template = self
+            .repo
+            .get_report_template(&template_key)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("report template {template_key}")))?;
+
+        template.validate(&cmd.header, &cmd.answers)?;
+
+        Ok(self
+            .repo
+            .upsert_report(
+                job_id,
+                &template_key,
+                &cmd.header,
+                &cmd.answers,
+                cmd.customer_remark.as_deref(),
+                cmd.customer_comment.as_deref(),
+                actor,
+            )
+            .await?)
+    }
+
+    /// ส่งรายงาน (draft → submitted) — ต้องตอบครบทุกข้อที่ required
+    pub async fn submit_report(
+        &self,
+        job_id: Uuid,
+        cmd: SubmitReportCommand,
+        actor: &str,
+    ) -> Result<ReportView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        let report = self
+            .repo
+            .get_report(job_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound("ยังไม่มีรายงานผลของงานนี้".to_string()))?;
+        if ReportStatus::parse(&report.status) == Some(ReportStatus::Submitted) {
+            return Err(DomainError::ReportAlreadySubmitted);
+        }
+
+        let template = self
+            .repo
+            .get_report_template(&report.template_key)
+            .await?
+            .ok_or_else(|| {
+                DomainError::NotFound(format!("report template {}", report.template_key))
+            })?;
+        template.ensure_complete(&report.answers)?;
+
+        let submitted = self
+            .repo
+            .submit_report(job_id, cmd.signed_by.as_deref(), actor)
+            .await?
+            .ok_or(DomainError::ReportAlreadySubmitted)?;
+
+        self.repo
+            .add_history(
+                job_id,
+                Some(job.status.as_str()),
+                Some(job.status.as_str()),
+                "report_submit",
+                actor,
+                None,
+            )
+            .await?;
+
+        Ok(submitted)
+    }
+
+    /// เดาชนิดรายงานจาก product ของงาน (CCTV/TVRO/VOIP/VSAT/PMS) ถ้ามี template ตรงกัน
+    async fn infer_template_key(&self, job: &ServiceJob) -> Result<Option<String>, DomainError> {
+        let template_keys: Vec<String> = self
+            .repo
+            .list_report_templates()
+            .await?
+            .into_iter()
+            .map(|t| t.key)
+            .collect();
+        for key in template_keys {
+            if self.repo.has_product(job.id, &key).await? {
+                return Ok(Some(key));
+            }
+        }
+        Ok(None)
+    }
+
+    // =============================================================== materials
+    /// เบิกวัสดุ/อะไหล่ให้ใบงาน (ตัดสต็อกจริงในธุรกรรมเดียวของ inventory)
+    pub async fn issue_materials(
+        &self,
+        job_id: Uuid,
+        cmd: MaterialIssueCommand,
+        idempotency_key: Option<String>,
+        actor: &str,
+    ) -> Result<JobMaterialsView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status.is_terminal() {
+            return Err(DomainError::Validation(format!(
+                "งานสถานะ {} เบิกวัสดุไม่ได้",
+                job.status.as_str()
+            )));
+        }
+
+        let number = job
+            .job_no
+            .clone()
+            .unwrap_or_else(|| format!("job {job_id}"));
+        stock_service::issue_batch(
+            self.repo.connection(),
+            IssueBatchRequest {
+                warehouse_id: cmd.warehouse_id,
+                items: cmd
+                    .items
+                    .into_iter()
+                    .map(|item| IssueItemRequest {
+                        sku_id: item.sku_id,
+                        quantity: item.quantity,
+                    })
+                    .collect(),
+                reason: cmd
+                    .reason
+                    .unwrap_or_else(|| format!("เบิกวัสดุใบงาน {number}")),
+                reference_type: Some(MATERIAL_REFERENCE_TYPE.to_string()),
+                reference_id: Some(job_id),
+                reference_number: Some(number.clone()),
+                notes: cmd.notes,
+            },
+            idempotency_key,
+            actor.to_string(),
+        )
+        .await
+        .map_err(stock_error)?;
+
+        self.repo
+            .add_history(
+                job_id,
+                Some(job.status.as_str()),
+                Some(job.status.as_str()),
+                "issue_materials",
+                actor,
+                Some(number.as_str()),
+            )
+            .await?;
+
+        self.materials(job_id).await
+    }
+
+    /// คืนวัสดุของใบงาน (เพิ่มสต็อกกลับ, คืนเกินที่เบิกไม่ได้)
+    pub async fn return_materials(
+        &self,
+        job_id: Uuid,
+        cmd: MaterialIssueCommand,
+        idempotency_key: Option<String>,
+        actor: &str,
+    ) -> Result<JobMaterialsView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if job.status == JobStatus::Cancel {
+            return Err(DomainError::Validation(
+                "งานถูกยกเลิกแล้ว คืนวัสดุไม่ได้".to_string(),
+            ));
+        }
+
+        let number = job
+            .job_no
+            .clone()
+            .unwrap_or_else(|| format!("job {job_id}"));
+        stock_service::return_batch(
+            self.repo.connection(),
+            ReturnBatchRequest {
+                warehouse_id: cmd.warehouse_id,
+                items: cmd
+                    .items
+                    .into_iter()
+                    .map(|item| IssueItemRequest {
+                        sku_id: item.sku_id,
+                        quantity: item.quantity,
+                    })
+                    .collect(),
+                reason: cmd.reason.unwrap_or_else(|| format!("คืนวัสดุใบงาน {number}")),
+                reference_type: Some(MATERIAL_REFERENCE_TYPE.to_string()),
+                reference_id: Some(job_id),
+                reference_number: Some(number.clone()),
+                notes: cmd.notes,
+            },
+            idempotency_key,
+            actor.to_string(),
+        )
+        .await
+        .map_err(stock_error)?;
+
+        self.repo
+            .add_history(
+                job_id,
+                Some(job.status.as_str()),
+                Some(job.status.as_str()),
+                "return_materials",
+                actor,
+                Some(number.as_str()),
+            )
+            .await?;
+
+        self.materials(job_id).await
+    }
+
+    /// วัสดุที่เบิก/คืนของงาน (อ่านจาก ledger)
+    pub async fn materials(&self, job_id: Uuid) -> Result<JobMaterialsView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        Ok(self
+            .repo
+            .job_materials(job_id, job.job_no.as_deref())
+            .await?)
+    }
+
+    /// เลื่อนนัด (Calendar drag & drop) — เขียน history action=reschedule
+    pub async fn schedule_job(
+        &self,
+        id: Uuid,
+        cmd: ScheduleJobCommand,
+        actor: &str,
+    ) -> Result<JobDetailView, DomainError> {
+        let mut job = self.get_job_or_404(id).await?;
+        self.ensure_not_suspended(
+            job.vessel_id,
+            cmd.due_date,
+            cmd.end_date,
+            cmd.override_suspension,
+            "",
+        )
+        .await?;
+        job.reschedule(cmd.due_date, cmd.end_date)?;
+        self.repo.persist_job(&job).await?;
+        self.repo
+            .add_history(
+                id,
+                Some(job.status.as_str()),
+                Some(job.status.as_str()),
+                "reschedule",
+                actor,
+                None,
+            )
+            .await?;
+        self.detail(id).await
+    }
+
+    // ================================================================ waivers
+    pub async fn add_waiver(
+        &self,
+        job_id: Uuid,
+        cmd: WaiverCommand,
+        actor: &str,
+    ) -> Result<WaiverView, DomainError> {
+        let job = self.get_job_or_404(job_id).await?;
+        if !job.status.is_terminal() && job.status != JobStatus::Approve {
+            // อนุญาตให้ผ่อนผันได้ตราบใดที่งานยังไม่จบ (ปกติทำตอนติดที่ขั้น approve)
+        }
+        if cmd.reason.trim().is_empty() {
+            return Err(DomainError::Validation("ต้องระบุเหตุผลการผ่อนผัน".to_string()));
+        }
+        let waiver = self
+            .repo
+            .insert_waiver(job_id, &cmd.rule, cmd.reason.trim(), actor)
+            .await?;
+        self.repo
+            .add_history(
+                job_id,
+                Some(job.status.as_str()),
+                Some(job.status.as_str()),
+                "waive",
+                actor,
+                Some(cmd.reason.trim()),
+            )
+            .await?;
+        Ok(waiver)
+    }
+
+    // ============================================================ suspensions
+    pub async fn create_suspension(
+        &self,
+        vessel_id: Uuid,
+        cmd: CreateSuspensionCommand,
+        actor: &str,
+    ) -> Result<SuspensionView, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if cmd.reason.trim().is_empty() {
+            return Err(DomainError::Validation("ต้องระบุเหตุผลการระงับ".to_string()));
+        }
+        if let Some(to) = cmd.to_date {
+            if to < cmd.from_date {
+                return Err(DomainError::Validation(
+                    "to_date ต้องไม่น้อยกว่า from_date".to_string(),
+                ));
+            }
+        }
+        Ok(self.repo.insert_suspension(vessel_id, &cmd, actor).await?)
+    }
+
+    pub async fn list_suspensions(
+        &self,
+        vessel_id: Uuid,
+    ) -> Result<Vec<SuspensionView>, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        Ok(self.repo.list_suspensions(vessel_id).await?)
+    }
+
+    pub async fn end_suspension(
+        &self,
+        vessel_id: Uuid,
+        suspension_id: Uuid,
+        cmd: EndSuspensionCommand,
+        actor: &str,
+    ) -> Result<SuspensionView, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        self.repo
+            .end_suspension(suspension_id, cmd.end_date, actor)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("suspension {suspension_id}")))
+    }
+
+    pub async fn cancel_suspension(
+        &self,
+        vessel_id: Uuid,
+        suspension_id: Uuid,
+        actor: &str,
+    ) -> Result<(), DomainError> {
+        self.get_vessel(vessel_id).await?;
+        if !self.repo.cancel_suspension(suspension_id, actor).await? {
+            return Err(DomainError::NotFound(format!("suspension {suspension_id}")));
+        }
+        Ok(())
+    }
+
+    /// เรียกจาก background task (ทุก 1 นาที)
+    pub async fn run_suspension_scheduler(&self) -> Result<(u64, u64), DomainError> {
+        Ok(self.repo.run_suspension_scheduler().await?)
+    }
+
+    // ================================================================ helpers
+    async fn get_job_or_404(&self, id: Uuid) -> Result<ServiceJob, DomainError> {
+        self.repo
+            .get_job(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("job {id}")))
+    }
+
+    /// กติกา Survey: งานติดตั้งต้องมีงาน Survey ของเรือ+project ที่จบแล้ว หรือมี waiver
+    async fn check_survey_gate(&self, job: &ServiceJob) -> Result<(), DomainError> {
+        if !job.work_type.requires_survey_gate() {
+            return Ok(());
+        }
+        let vessel = self.get_vessel(job.vessel_id).await?;
+        let project = self
+            .repo
+            .get_project(job.project_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("project {}", job.project_id)))?;
+
+        let required = project.survey_required.unwrap_or(vessel.survey_required);
+        if !required {
+            return Ok(());
+        }
+        if self
+            .repo
+            .has_finished_survey(job.vessel_id, job.project_id)
+            .await?
+        {
+            return Ok(());
+        }
+        if self.repo.has_waiver(job.id, SURVEY_RULE).await? {
+            return Ok(());
+        }
+        Err(DomainError::SurveyRequired {
+            vessel: vessel.name,
+        })
+    }
+
+    /// การระงับอยู่ที่เรือ: งานที่ทับช่วงระงับจะถูกบล็อก เว้นแต่ override
+    async fn ensure_not_suspended(
+        &self,
+        vessel_id: Uuid,
+        due: Option<chrono::NaiveDate>,
+        end: Option<chrono::NaiveDate>,
+        override_allowed: bool,
+        vessel_name: &str,
+    ) -> Result<(), DomainError> {
+        if override_allowed {
+            return Ok(());
+        }
+        if let Some(suspension) = self
+            .repo
+            .overlapping_suspension(vessel_id, due, end)
+            .await?
+        {
+            return Err(DomainError::VesselSuspended {
+                from: suspension.from_date.to_string(),
+                to: suspension
+                    .to_date
+                    .map(|d| d.to_string())
+                    .unwrap_or_else(|| "ไม่กำหนด".to_string()),
+            });
+        }
+        let _ = vessel_name;
+        Ok(())
+    }
+
+    async fn next_job_no(&self) -> Result<String, DomainError> {
+        let year = Utc::now().format("%y").to_string();
+        let seq = self.repo.next_sequence("JOB_ORDER", &year).await?;
+        Ok(format!("{year}{seq:04}"))
+    }
+
+    async fn next_plan_no(&self) -> Result<String, DomainError> {
+        let year = Utc::now().format("%y").to_string();
+        let seq = self.repo.next_sequence("JOB_PLAN", &year).await?;
+        Ok(format!("PL{year}{seq:04}"))
+    }
+
+    /// ปีของงานปัจจุบัน (ใช้ใน report)
+    pub fn current_year(&self) -> i32 {
+        Utc::now().year()
+    }
+}
+
+/// ตัวช่วยค้นหาใน tree (case-insensitive, substring)
+fn matches(needle: &Option<String>, haystacks: &[&str]) -> bool {
+    match needle {
+        None => true,
+        Some(needle) => haystacks
+            .iter()
+            .any(|value| value.to_lowercase().contains(needle)),
+    }
+}
+
+/// แปลง error ของ inventory → DomainError (422/400 ที่ผู้เรียกเข้าใจ)
+fn stock_error(err: StockError) -> DomainError {
+    match err {
+        StockError::NotFound(message) => DomainError::NotFound(message),
+        other => DomainError::Validation(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn job_number_format_matches_legacy() {
+        // เลขรัน 2 หลักปี + 4 หลัก (240078)
+        let year = "24";
+        let seq = 78i64;
+        assert_eq!(format!("{year}{seq:04}"), "240078");
+    }
+
+    #[test]
+    fn plan_number_format() {
+        let year = "24";
+        let seq = 3i64;
+        assert_eq!(format!("PL{year}{seq:04}"), "PL240003");
+    }
+}
