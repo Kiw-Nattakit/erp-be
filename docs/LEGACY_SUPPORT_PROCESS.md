@@ -498,7 +498,7 @@ submit รายงาน → ปิดงานได้ → detail มี repo
 | 5 | **ทะเบียนอุปกรณ์บนเรือ** (`vessel_equipment` แทน `old_equipment`) | ✅ ตาราง `vessel_equipment` (serial + installed/removed + job_id) + `GET/POST/DELETE /api/v1/vessels/{id}/equipment` + auto-register ตอนปิดงาน (install/replace/remove) |
 | 6 | **แจ้งเตือนต่อขั้น** (เดิม `tbl_notify`) | ✅ ใช้ตาราง `notifications` ของ HRM แต่เพิ่ม `recipient_user_id → users(id)` (migration รอบที่ 20) — ของเดิม FK `recipient_id → employees(id)` ทำให้ insert ของใบงานล้มเงียบ; ตอนนี้แยกผู้รับตามชนิดข้อความ |
 | 7 | **Migration ข้อมูลเก่า** (68 ใบงาน + 41 ตาราง) | ❌ ยังไม่ทำ — ต้อง map `tbl_service` → `service_jobs` + `tbl_report_*` → `answers` |
-| 8 | **UI ของ F4** | ⏳ อยู่ระหว่างทำ (รอบที่ 20 ครึ่งหลัง): กระดิ่งแจ้งเตือน, ต้นทุนในแผงวัสดุ, ทะเบียนอุปกรณ์บนเรือ, ช่อง recurrence ในฟอร์มใบงาน |
+| 8 | **UI ของ F4** | ✅ รอบที่ 20: กระดิ่งแจ้งเตือน (+deep link ไปใบงาน), ต้นทุนในแผงวัสดุ, ทะเบียนอุปกรณ์บนเรือ, ช่อง recurrence ในฟอร์ม, แท็บราคามาตรฐานวัสดุ — ดู §13.2 (ยังไม่ได้คลิกทดสอบบนเบราว์เซอร์) |
 
 ## 13.2 งานฝั่ง UI (rewrite แล้ว — ยังไม่ทดสอบบนเบราว์เซอร์จริง)
 
@@ -520,10 +520,17 @@ submit รายงาน → ปิดงานได้ → detail มี repo
 | สร้าง group/vessel/project | `.../GroupVesselProjectModal.tsx` |
 | สร้างใบงาน/แผนงาน (บังคับ vessel context) | `.../JobFormModal.tsx` |
 | ระงับบริการระดับเรือ | `.../VesselSuspensionModal.tsx` |
+| **F4** กระดิ่งแจ้งเตือน (badge + อ่านแล้ว + กระโดดไปใบงาน) | `.../shared/JobNotificationBell.tsx`, `src/hooks/useJobNotifications.ts` |
+| **F4** ทะเบียนอุปกรณ์บนเรือ (อ่าน/เพิ่ม/ลบ + serial) | `.../VesselEquipmentModal.tsx` (ปุ่มใน Working Tree) |
+| **F4** ต้นทุนวัสดุในใบงาน (ราคา/หน่วย + ต้นทุนต่อบรรทัด + ต้นทุนคงเหลือ) | `.../MaterialsPanel.tsx` |
+| **F4** ช่อง recurrence (รอบ + ถึงวันที่) ตอนสร้างใบงาน/แผน | `.../JobFormModal.tsx`, `.../constants.ts` |
+| **F4** แสดง recurrence/แผนรอบก่อนในรายละเอียด | `.../JobDetailDrawer.tsx` |
+| **F4** ตั้งราคามาตรฐานวัสดุ (แท็บใหม่ในคลังสินค้า) | `src/components/Inventory/SkuCost/SkuCostPanel.tsx` |
 
 **ตรวจแล้ว:** `tsc -b` 0 error · `oxlint` 0 · `npm run build` ผ่าน ·
 ยืนยัน shape ของ JSON ทุก endpoint ที่ UI เรียกกับ backend จริงด้วย curl
-(tree / stats / list / detail(รวม report+materials) / calendar / templates / suspensions)
+(tree / stats / list / detail(รวม report+materials) / calendar / templates / suspensions /
+sku-costs / vessel equipment / notifications)
 
 **ยังไม่ได้:** ทดสอบคลิกจริงบนเบราว์เซอร์ (sandbox ไม่มี Chromium — ขาด `libglib-2.0`)
 และยังไม่มี print/PDF (F4)

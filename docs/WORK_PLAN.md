@@ -741,4 +741,19 @@ scripts/smoke_inventory.sh                               # ALL SMOKE CHECKS PASS
 > หมายเหตุ sandbox: `target/` เคยเสียหายจากดิสก์เต็ม (rlib ถูกตัดครึ่ง → `cargo test` fail ด้วย E0786)
 > ล้าง `target/` แล้ว rebuild ใหม่ทั้งชุด — ไม่ใช่บั๊กของโค้ด
 
-**ยังค้างของ F4**: พิมพ์เอกสาร/PDF (§13.1 ข้อ 2), migrate ข้อมูลเก่า (§13.1 ข้อ 7) และ UI ของ F4 (รอบที่ 20 ครึ่งหลัง)
+**UI ของ F4 (รอบที่ 20 ครึ่งหลัง)** — `central-api-frontend`
+```bash
+cd central-api-frontend && npx tsc -b && npx oxlint && npm run build   # ทั้งหมดผ่าน
+```
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/hooks/useJobNotifications.ts` + `src/components/shared/JobNotificationBell.tsx` | กระดิ่ง + badge unread (poll 60 วิ), กดแล้ว mark read + เปิดใบงานผ่าน `?job=<id>` |
+| `src/components/ServiceJob/VesselEquipmentModal.tsx` | ทะเบียนอุปกรณ์บนเรือ (เพิ่ม/ลบ/ดู serial + job ที่ติดตั้ง) |
+| `src/components/ServiceJob/MaterialsPanel.tsx` | ราคา/หน่วย, ต้นทุนต่อบรรทัด, ต้นทุนเบิก/คงเหลือ |
+| `src/components/ServiceJob/JobFormModal.tsx` + `constants.ts` | ช่อง "รอบงาน PM" + "สร้างรอบถึงวันที่" |
+| `src/components/ServiceJob/JobDetailDrawer.tsx` | แสดงรอบงาน/รอบก่อนในแท็บภาพรวม |
+| `src/components/Inventory/SkuCost/SkuCostPanel.tsx` (แท็บใหม่ในคลังสินค้า) | ตั้งราคามาตรฐานต่อ SKU |
+| `src/api/serviceJobService.ts`, `src/api/inventoryService.ts`, `src/hooks/useServiceJob.ts` | type/ฟังก์ชันของ endpoint ใหม่ทั้งหมด |
+
+**ยังค้างของ F4**: พิมพ์เอกสาร/PDF (§13.1 ข้อ 2), migrate ข้อมูลเก่า (§13.1 ข้อ 7)
+และการคลิกทดสอบ UI บนเบราว์เซอร์จริง (sandbox ไม่มี Chromium)
