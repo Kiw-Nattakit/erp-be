@@ -482,9 +482,30 @@ submit รายงาน → ปิดงานได้ → detail มี repo
 | 6 | **แจ้งเตือน/อีเมลต่อขั้น** (เดิม `tbl_notify`) | ใช้ notification ของ HRM ที่มีอยู่ หรือทำใหม่ |
 | 7 | **Migration ข้อมูลเก่า** (68 ใบงาน + 41 ตาราง) | ผู้ใช้ยังไม่ต้อง migrate รอบนี้ — ถ้าจะทำต้อง map `tbl_service` → `service_jobs` + `tbl_report_*` → `answers` |
 
-## 13.2 งานฝั่ง UI (ยังไม่เริ่ม)
+## 13.2 งานฝั่ง UI (rewrite แล้ว — ยังไม่ทดสอบบนเบราว์เซอร์จริง)
 
-Frontend (`central-api-frontend`) ยังเรียกสัญญาเดิม `/api/modules/job-orders` + สถานะ
-`pending/in_progress` ซึ่ง **ถูกลบไปแล้ว** → ต้อง rewrite หน้า Job Order เป็น:
-Working Tree (Group → Vessel → Project → Job), Process board, Calendar,
-ฟอร์มรายงานผล (render จาก `report-templates`), และหน้าวัสดุของใบงาน
+`central-api-frontend` rewrite หน้า `/job-orders` ใหม่ทั้งหน้า (ลบ `components/JobOrder/`,
+`api/jobOrderService.ts`, `hooks/useJobOrders.ts` ที่ชี้ endpoint ที่ตายแล้ว)
+
+| ส่วน | ไฟล์ |
+|---|---|
+| API client + type ครบทุก endpoint (`/api/v1/*`) | `src/api/serviceJobService.ts` |
+| state/actions (tree, stats, list, calendar, report, materials, attachments, suspension) | `src/hooks/useServiceJob.ts` |
+| หน้า + tab (Working Tree / Process Board / Calendar) | `src/components/ServiceJob/ServiceJob.tsx` |
+| Working Tree (Group→Vessel→Project→Job + badge + suspension banner) | `.../WorkingTree.tsx` |
+| Process board (tab ต่อขั้น + ตัวนับ + ค้นหา + แบ่งหน้า) | `.../ProcessBoard.tsx` |
+| ปฏิทิน (chip ต่อวัน, planned = เส้นประ, คลิกสร้างงาน) | `.../JobCalendar.tsx` |
+| รายละเอียด + lifecycle + waiver + ตีกลับ + เลื่อนนัด | `.../JobDetailDrawer.tsx` |
+| ฟอร์มรายงานผล (สร้างฟอร์มจาก template + ตรวจครบก่อน submit) | `.../ReportPanel.tsx` |
+| เบิก/คืนวัสดุ + ยอดคงเหลือในงาน | `.../MaterialsPanel.tsx` |
+| ไฟล์แนบ (อัปโหลด/ดาวน์โหลด/ลบ + เตือนก่อนปิดงาน) | `.../AttachmentsPanel.tsx` |
+| สร้าง group/vessel/project | `.../GroupVesselProjectModal.tsx` |
+| สร้างใบงาน/แผนงาน (บังคับ vessel context) | `.../JobFormModal.tsx` |
+| ระงับบริการระดับเรือ | `.../VesselSuspensionModal.tsx` |
+
+**ตรวจแล้ว:** `tsc -b` 0 error · `oxlint` 0 · `npm run build` ผ่าน ·
+ยืนยัน shape ของ JSON ทุก endpoint ที่ UI เรียกกับ backend จริงด้วย curl
+(tree / stats / list / detail(รวม report+materials) / calendar / templates / suspensions)
+
+**ยังไม่ได้:** ทดสอบคลิกจริงบนเบราว์เซอร์ (sandbox ไม่มี Chromium — ขาด `libglib-2.0`)
+และยังไม่มี print/PDF (F4)
