@@ -102,4 +102,4 @@ echo "  HTTP $NEG_STATUS -> $(cat /tmp/smoke_body.json)"
 
 say "ALL SMOKE CHECKS PASSED"
 echo "Inspect rows with:"
-echo "  $PSQL \"postgres://postgres:postgres@localhost:5432/central_api\" -c 'select * from inventory_levels;'"
+echo "  $PSQL \"postgres://postgres:postgres@localhost:5433/central_api\" -c 'select * from inventory_levels;'"

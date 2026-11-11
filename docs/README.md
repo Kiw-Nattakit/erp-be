@@ -25,9 +25,9 @@ workspace/                          ← ไม่ได้อยู่ใน rep
 
 ```bash
 export JWT_SECRET=$(openssl rand -hex 32)      # จำเป็น — API ไม่ start ถ้าไม่มี
-docker compose up -d --build                   # postgres:5432, api:8080, frontend:3000
+docker compose up -d --build                   # postgres:5433 (host), api:8080, frontend:3000
 
-psql "postgres://postgres:postgres@localhost:5432/central_api" \
+psql "postgres://postgres:postgres@localhost:5433/central_api" \
      -f rust-backend/scripts/seed_demo.sql     # ข้อมูลตัวอย่าง + user ทดสอบ
 
 open http://localhost:3000

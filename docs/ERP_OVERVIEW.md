@@ -16,7 +16,7 @@
 │  Backend (Rust + Axum)                  Port: 8080          │
 │  └── Modules: Inventory, Job Order, HRM, Data Center, etc.  │
 ├─────────────────────────────────────────────────────────────┤
-│  PostgreSQL 16                         Port: 5432           │
+│  PostgreSQL 16                         Port: 5433           │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -203,7 +203,7 @@ docker compose down
 | Frontend | http://localhost:3000 |
 | Backend API | http://localhost:8080 |
 | Health Check | http://localhost:8080/health |
-| PostgreSQL | localhost:5432 |
+| PostgreSQL | localhost:5433 |
 
 ---
 

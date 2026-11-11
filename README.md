@@ -21,7 +21,7 @@ docker compose down
 |---------|-----|-------------|
 | API | http://localhost:8080 | REST API |
 | Health | http://localhost:8080/health | Health check |
-| PostgreSQL | localhost:5432 | Database |
+| PostgreSQL | localhost:5433 | Database |
 
 ## Environment Variables
 
@@ -65,6 +65,6 @@ Body: {"username": "admin", "password": "admin123"}
 
 ```bash
 # Run locally (requires PostgreSQL)
-export DATABASE_URL=postgres://postgres:postgres@localhost:5432/central_api
+export DATABASE_URL=postgres://postgres:postgres@localhost:5433/central_api
 cargo run
 ```

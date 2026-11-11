@@ -119,7 +119,7 @@ docker compose up -d --build
 
 # migration รันอัตโนมัติตอน API start (Migrator::up)
 # ใส่ข้อมูลตัวอย่าง + user 5 บัญชี
-psql "postgres://postgres:postgres@localhost:5434/central_api" \
+psql "postgres://postgres:postgres@localhost:5433/central_api" \
      -f scripts/seed_demo.sql
 
 curl -s localhost:8080/health          # {"status":"healthy"}
