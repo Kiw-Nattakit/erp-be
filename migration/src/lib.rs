@@ -22,6 +22,7 @@ pub mod m20240103_000002_create_document_sequences;
 pub mod m20240103_000003_inventory_level_foreign_keys;
 pub mod m20240103_000004_job_order_assignment;
 pub mod m20240104_000001_align_sku_quantity_types;
+pub mod m20240104_000002_seed_bootstrap_admin;
 
 pub struct Migrator;
 
@@ -62,6 +63,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20240103_000004_job_order_assignment::Migration),
             // Fix skus.reorder_point/safety_stock numeric -> bigint (entity is i64)
             Box::new(m20240104_000001_align_sku_quantity_types::Migration),
+            // First admin account so a fresh DB can log in (skipped when users exist)
+            Box::new(m20240104_000002_seed_bootstrap_admin::Migration),
         ]
     }
 }

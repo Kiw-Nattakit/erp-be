@@ -398,10 +398,50 @@ npx tsc -b · oxlint · build  # 0 error / 0 warning / build ผ่าน (53s)
 ```
 
 **ยังค้าง (ต้องมี DB/คนตัดสินใจ)**
-- smoke test จริงของ `/api/users` (sandbox ไม่มี PostgreSQL/Docker) — ต้องรัน
-  `smoke_auth.sh` + ยิง `/api/users` ด้วยบัญชี `admin` และบัญชี `inv_mgr` (ต้องได้ 403)
+- ~~smoke test จริงของ `/api/users`~~ → ✅ **รันแล้ว (รอบ 15)**: `admin` = 200, `inv_mgr` = 403 `MODULE_ACCESS_DENIED`, ไม่มี token = 401
 - `employee_id` ยังผูกจาก UI ไม่ได้ (ต้องมี employee picker) — ปัจจุบันแก้ผ่าน API/seed
 - หน้า `/reports` ยังเป็น placeholder (P2.1) แม้ `reportService.ts` พร้อมแล้ว
+
+---
+
+## 2.16 รอบที่ 15 — ทำให้ `cargo run` start ได้จริง + bootstrap admin
+
+รอบก่อนๆ ตรวจด้วย `cargo test`/`build` เท่านั้น (sandbox ไม่มี PostgreSQL) ทำให้บั๊กที่
+"ตายตอน start" ทั้งชุดหลุดมา — รอบนี้ตั้ง PostgreSQL 16 ในซานด์บ็อกซ์เองแล้วรัน
+end-to-end เป็นครั้งแรก แล้วไล่แก้ทีละชั้น
+
+| # | อาการ | สาเหตุ | ไฟล์ |
+|---|---|---|---|
+| R1 | `could not determine which binary to run` | มี 2 bin ไม่มี `default-run` | `src/Cargo.toml` |
+| R2 | `os error 22` ตอนเขียน fingerprint | workspace เป็น v9fs (9p) | `~/.cargo/config.toml` (นอก repo, ชี้ `target-dir` ไป ext4) |
+| R3 | `relation "employee" does not exist` | enum อ้างตารางรุ่นเก่าไม่มี `#[iden]` → FK ชี้ `employee`/`leave_type` (เอกพจน์) | `m20240101_0000{10,11,12}_*` |
+| R4 | `relation "inventory_levels" does not exist` (DB รุ่นเก่า) | `be6ac96` เปลี่ยนชื่อตาราง **ในไฟล์ migration เดิม** → version ถูกบันทึกว่า apply แล้ว แต่ตารางพหูพจน์ไม่ถูกสร้าง | migration ใหม่ `m20240102_000000_repair_legacy_table_names` |
+| R5 | API panic `Paths must start with a /` | `.route("")` panic ใน axum 0.7 | `job_order`/`data_center` handler |
+| R6 | `GET /api/v1/skus` → 400 `mismatched types` | คอลัมน์ `numeric` แต่ entity เป็น `i64` | migration ใหม่ `m20240104_000001_align_sku_quantity_types` |
+| R7 | อนุมัติลาระดับ 2 → 409 `INSUFFICIENT_BALANCE` | `consume_pending()` ถูกเรียกทุกระดับอนุมัติ | `hrm/application/approval_service.rs` |
+| R8 | login ไม่ได้บน DB ใหม่ (ตาราง `users` ว่าง) | ยังไม่มีใครสร้าง admin — ต้อง seed เอง | migration ใหม่ `m20240104_000002_seed_bootstrap_admin` |
+| R9 | `smoke_hrm.sh` รันไม่ได้เลย | ไม่ใส่ prefix `/api/modules/hrm`, ส่ง `EMP_001` (literal) แทน `"$EMP_001"` | `scripts/smoke_hrm.sh` |
+
+**Bootstrap admin (R8):** migration สร้างบัญชี `admin` **เฉพาะเมื่อ `users` ยังว่าง**
+(`WHERE NOT EXISTS (SELECT 1 FROM users)`) — DB ที่มีผู้ใช้อยู่แล้วไม่ถูกแตะ รหัสผ่าน
+hash ตอน migrate ด้วย `common::password` (PBKDF2-SHA256 210k) ไม่ได้ hard-code
+กำหนดเองได้: `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` (default `admin`/`admin123`)
+
+**ผลตรวจรอบที่ 15** (PostgreSQL 16 จริง ในซานด์บ็อกซ์)
+```bash
+cargo test --workspace       # 88 passed (+1 repair sql)
+cargo clippy -D warnings     # 0 warning
+smoke_auth.sh                # ALL AUTH SMOKE CHECKS PASSED
+smoke_inventory.sh           # ALL SMOKE CHECKS PASSED   ← P0.1 ปิดแล้ว
+smoke_hrm.sh                 # ALL HRM SMOKE CHECKS PASSED (2-level approval)
+# DB ใหม่ + ไม่ seed → login admin/admin123 = 200
+# DB legacy (18 ตารางเอกพจน์) → repair + serve ปกติ, ข้อมูลเดิมครบ
+# DB ที่มี 5 users อยู่แล้ว → bootstrap ไม่แทรกแซง (5 → 5)
+```
+
+**ยังค้างรอบที่ 15**
+- `smoke_inventory.sh` รันซ้ำบน DB เดิมไม่ได้ (สร้าง `WH-SMOKE-A/B` ด้วย code ตายตัว → 409) — ต้องล้างข้อมูลก่อนหรือแก้ให้ idempotent
+- `employee_id` ของ `admin` (จาก bootstrap) เป็น `NULL` → endpoint HRM ต้องส่ง `X-Employee-Id` (employee picker ยังไม่มีใน UI)
 
 ---
 
