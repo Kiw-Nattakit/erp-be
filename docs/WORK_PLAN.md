@@ -443,6 +443,67 @@ smoke_hrm.sh                 # ALL HRM SMOKE CHECKS PASSED (2-level approval)
 
 ---
 
+## 2.17 รอบที่ 16 — Service Job Order v2 (F1): แทน `job_order` เดิมทั้งโมดูล
+
+เปลี่ยนจาก "ใบงานซ่อมทั่วไป" (`title/assignee/status pending`) เป็นโดเมนจริงของงานหน้างาน
+marine service — วิเคราะห์จากระบบเดิม CI3 + dump 41 ตาราง/68 ใบงาน (`incoming/support`)
+แล้วออกแบบ 3 รอบใน [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md) §9–11
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | โมดูลใหม่ `service_job` (Group → Vessel → Project → Job) แทน `job_order` | `src/modules/service_job/` (13 ไฟล์) |
+| 2 | ตารางใหม่ 14 ตาราง + drop ตาราง `job_orders` เดิม (ข้อมูล demo เท่านั้น) | `m20240105_000001_create_service_job_tables`, `m20240105_000002_drop_legacy_job_orders` |
+| 3 | state machine `planned → created → verify → approve → wait → completed` (+cancel/return) พร้อมกติกา survey gate, attachment gate, vessel suspension | `service_job/domain/entity.rs`, `application/service.rs` |
+| 4 | API ใหม่ใต้ `/api/v1` (tree/stats/calendar/lifecycle/attachments/groups/vessels/projects/plans/suspensions) | `service_job/presentation/rest/handler.rs` |
+| 5 | dashboard/report query เปลี่ยนไปนับ `service_jobs` | `src/orchestrator.rs` |
+| 6 | scheduler ระงับเรือทุก 60 วิ | `src/main.rs` |
+
+**ผลตรวจรอบที่ 16**
+```bash
+cargo test --workspace    # 94 passed
+cargo clippy -D warnings  # 0
+migration บน PostgreSQL 16 (DB ใหม่) # ผ่านครบ, /health = healthy
+```
+
+**ยังค้างรอบที่ 16 (ปิดในรอบที่ 17)**
+- `cargo fmt --check` ยังไม่ผ่าน (โค้ดใหม่ยังไม่ format)
+- ยังไม่ commit / ยังไม่อัปเดต `openapi.yaml`, `WORK_PLAN`, seed, smoke
+
+---
+
+## 2.18 รอบที่ 17 — F2 Report engine + F3 วัสดุผูกงาน + ปิดงานค้างของ F1
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | **F2 report engine**: template + `answers jsonb` แทน `tbl_report_{pms,cctv,tvro,voip,vsat}` (~140 คอลัมน์) | `m20240106_000001_create_job_reports`, `service_job/domain/report.rs` |
+| 2 | seed checklist 5 ชุดจาก view เดิม (CCTV/TVRO/VOIP/VSAT/PMS) + `GET /report-templates` | migration (seed), `presentation/rest/handler.rs` |
+| 3 | `GET/PUT /job-orders/:id/report` + `POST /report/submit` (บังคับตอบครบ, ห้ามแก้หลังส่ง) | `service_job/application/service.rs` |
+| 4 | ผูกกับปิดงาน: มี draft report → `wait → completed` ไม่ผ่าน (422 `REPORT_INCOMPLETE`) | `service_job/application/service.rs` |
+| 5 | **F3 วัสดุผูกงาน**: `POST /materials` (เบิก), `POST /materials/returns` (คืน), `GET /materials` — ตัดสต็อกจริงผ่าน `stock_service` + `Idempotency-Key` | `service_job/application/service.rs`, `infrastructure/db/mod.rs` |
+| 6 | `JobDetail` แสดง `report` + `materials` (issued/returned/net) | `service_job/infrastructure/db/mod.rs` |
+| 7 | `PUT /job-orders/:id/schedule` (เลื่อนนัดจาก calendar + history `reschedule`) | `presentation/rest/handler.rs` |
+| 8 | Working Tree search ครอบคลุม vessel/project/`job_no` (เดิมค้นแค่ชื่อ group) | `service_job/application/service.rs` |
+| 9 | `cargo fmt` ทั้ง workspace + docs (`LEGACY_SUPPORT_PROCESS` §12–13, README, PROCESS_FLOW banner) | หลายไฟล์ |
+| 10 | `openapi.yaml`: ลบสัญญาเก่า `/api/modules/job-orders` ทั้งชุด (6 path ที่ตายแล้ว) → เขียนใหม่ ~25 path + schema (Group/Vessel/Project/JobSummary/JobDetail/Report/Materials/Suspension) | `openapi.yaml` |
+| 11 | seed demo: 2 groups / 2 vessels / 2 projects / 4 jobs (completed, approve, planned) / products / assignments / report ตัวอย่าง | `scripts/seed_demo.sql` |
+| 12 | smoke test end-to-end 14 ขั้น | `scripts/smoke_service_job.sh` (ใหม่) |
+
+**ผลตรวจรอบที่ 17** (PostgreSQL 16 + DB ใหม่ในซานด์บ็อกซ์)
+```bash
+cargo test --workspace      # 99 passed
+cargo clippy --workspace --all-targets -- -D warnings   # 0
+cargo fmt --check           # clean
+psql -f scripts/seed_demo.sql                          # groups=2 vessels=2 projects=2 jobs=4 reports=1 templates=5
+scripts/smoke_service_job.sh                           # ALL SERVICE JOB SMOKE CHECKS PASSED
+```
+
+**ยังค้างรอบที่ 17 / ต้องเคาะ** (รายละเอียดใน `LEGACY_SUPPORT_PROCESS.md` §13)
+- **ต้นทุนวัสดุต่องาน**: ยังไม่มีราคาในระบบ (`skus.cost_price` / `inventory_transactions.unit_cost` ไม่มี) → ต้องเลือกนโยบายราคาก่อน
+- **พิมพ์เอกสาร / ATP / recurrence / vessel_equipment / แจ้งเตือนต่อขั้น** = F4
+- **Frontend ยังเรียกสัญญาเก่า** (`/api/modules/job-orders`, `pending/in_progress`) → หน้า Job Order พัง ต้อง rewrite
+
+---
+
 ## 3. หลักฐานการตรวจสอบ (รอบแรก)
 
 ```bash

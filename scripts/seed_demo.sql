@@ -158,3 +158,85 @@ WHERE NOT EXISTS (
 );
 
 COMMIT;
+
+-- ============================================================================
+-- Service Job Order v2 (Group → Vessel → Project → Job) + report ตัวอย่าง
+-- ทุกแถวใช้ UUID ตายตัว + ON CONFLICT DO NOTHING → รันซ้ำได้
+-- ============================================================================
+
+BEGIN;
+
+-- --- groups -----------------------------------------------------------------
+INSERT INTO service_groups (id, code, name, kind, tax_id, address, tel, email) VALUES
+  ('99990000-0000-4000-8000-000000000001', 'SC', 'SC GROUP', 'fleet', '0105559000111', '88/1 ถ.สุขุมวิท ชลบุรี', '038-111-222', 'ops@scgroup.co.th'),
+  ('99990000-0000-4000-8000-000000000002', 'UNIWISE', 'UNIWISE OFFSHORE', 'customer', '0105559000222', '12/3 ถ.ท่าเรือ สงขลา', '074-333-444', 'fleet@uniwise.co.th')
+ON CONFLICT (code) DO NOTHING;
+
+-- --- vessels ----------------------------------------------------------------
+INSERT INTO vessels (id, group_id, code, name, ves_type, callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port, survey_required) VALUES
+  ('99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000000001', 'SCNATA', 'SC NATA', 'Offshore Supply Ship', 'HSNT1', 'IMO 9401234', 'MMSI 567001234', '2012', 'Thailand', '2450', 'Laem Chabang', true),
+  ('99990000-0000-4000-8000-000000001102', '99990000-0000-4000-8000-000000000002', 'SCGLORY', 'SC GLORY', 'Passenger Ship', 'HSGL2', 'IMO 9505678', 'MMSI 567005678', '2016', 'Thailand', '3100', 'Songkhla', false)
+ON CONFLICT (id) DO NOTHING;
+
+-- --- projects (1 Project Code = 1 เรือ) --------------------------------------
+INSERT INTO projects (id, vessel_id, code, agreement_start, agreement_end, survey_required, status, note) VALUES
+  ('99990000-0000-4000-8000-000000002201', '99990000-0000-4000-8000-000000001101', 'SET-22SNT001-1', '2023-07-01', '2026-06-30', NULL, 'active', 'สัญญาบริการ VSAT/CCTV'),
+  ('99990000-0000-4000-8000-000000002202', '99990000-0000-4000-8000-000000001102', 'SET-23GLR001-1', '2024-01-01', '2027-12-31', false, 'active', 'สัญญาบริการ TVRO')
+ON CONFLICT (code) DO NOTHING;
+
+-- --- jobs (เลขรัน YY + 4 หลัก ตามระบบเดิม) -----------------------------------
+INSERT INTO service_jobs
+  (id, plan_no, job_no, project_id, vessel_id, group_id, work_type, status, priority,
+   description, due_date, end_date, eta, etd, approved_by, approved_at,
+   completed_by, completed_at, created_by) VALUES
+  -- survey ที่ปิดแล้ว (เป็นใบอ้างอิงให้ installation ผ่าน survey gate)
+  ('99990000-0000-4000-8000-000000003001', NULL, '240078',
+   '99990000-0000-4000-8000-000000002201', '99990000-0000-4000-8000-000000001101',
+   '99990000-0000-4000-8000-000000000001', 'survey', 'completed', 1,
+   'สำรวจหน้างานก่อนติดตั้ง VSAT', '2024-08-12', '2024-08-13', NULL, NULL,
+   'admin', '2024-08-11 09:00:00', 'admin', '2024-08-13 17:00:00', 'admin'),
+  -- installation ที่ปิดแล้ว + มีรายงานผล CCTV
+  ('99990000-0000-4000-8000-000000003002', NULL, '240079',
+   '99990000-0000-4000-8000-000000002201', '99990000-0000-4000-8000-000000001101',
+   '99990000-0000-4000-8000-000000000001', 'installation', 'completed', 2,
+   'ติดตั้ง CCTV + VSAT เพิ่ม 2 จุด', '2024-08-20', '2024-08-22',
+   '2024-08-19 08:00:00', '2024-08-23 18:00:00', 'admin', '2024-08-18 10:00:00',
+   'admin', '2024-08-22 16:30:00', 'admin'),
+  -- installation ที่รออนุมัติ (เดโม survey gate / waiver)
+  ('99990000-0000-4000-8000-000000003003', NULL, '240080',
+   '99990000-0000-4000-8000-000000002202', '99990000-0000-4000-8000-000000001102',
+   '99990000-0000-4000-8000-000000000002', 'installation', 'approve', 1,
+   'ติดตั้ง TVRO ชุดใหม่ (เรือไม่ต้อง survey)', '2024-09-02', '2024-09-03', NULL, NULL,
+   NULL, NULL, NULL, NULL, 'admin'),
+  -- แผนงาน (ยังไม่มีเลขใบงาน)
+  ('99990000-0000-4000-8000-000000003004', 'PL240001', NULL,
+   '99990000-0000-4000-8000-000000002201', '99990000-0000-4000-8000-000000001101',
+   '99990000-0000-4000-8000-000000000001', 'preventive_maintenance', 'planned', 1,
+   'PM รายปี VSAT/CCTV', '2025-02-10', '2025-02-11', NULL, NULL,
+   NULL, NULL, NULL, NULL, 'admin')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- products / assignments --------------------------------------------------
+INSERT INTO service_job_products (id, job_id, product_code) VALUES
+  ('99990000-0000-4000-8000-000000004001', '99990000-0000-4000-8000-000000003002', 'CCTV'),
+  ('99990000-0000-4000-8000-000000004002', '99990000-0000-4000-8000-000000003002', 'VSAT'),
+  ('99990000-0000-4000-8000-000000004003', '99990000-0000-4000-8000-000000003003', 'TVRO')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO service_job_assignments (id, job_id, employee_id, member_name, role) VALUES
+  ('99990000-0000-4000-8000-000000005001', '99990000-0000-4000-8000-000000003002', '55555555-5555-4555-8555-555555555501', 'สมชาย ใจดี', 'leader'),
+  ('99990000-0000-4000-8000-000000005002', '99990000-0000-4000-8000-000000003002', '55555555-5555-4555-8555-555555555503', 'วิชัย มั่นคง', 'technician')
+ON CONFLICT (id) DO NOTHING;
+
+-- --- report ตัวอย่าง (CCTV) ---------------------------------------------------
+INSERT INTO service_job_reports
+  (id, job_id, template_key, header, answers, customer_remark, customer_comment,
+   status, signed_by, submitted_by, submitted_at, created_by) VALUES
+  ('99990000-0000-4000-8000-000000006001', '99990000-0000-4000-8000-000000003002', 'cctv',
+   '{"ves_location":"Monkey Island","nvr_ip":"10.20.30.11","nvr_mac":"00:1A:2B:3C:4D:5E"}'::jsonb,
+   '{"1.1.1":"pass","1.1.2":"pass","1.1.3":"green","1.1.4":"checked","1.1.5":"pass"}'::jsonb,
+   'กล้องทั้ง 2 จุดทำงานปกติ', 'ลูกค้าเซ็นรับงานเรียบร้อย',
+   'submitted', 'คุณกัปตันสมศักดิ์', 'admin', '2024-08-22 16:00:00', 'admin')
+ON CONFLICT (id) DO NOTHING;
+
+COMMIT;

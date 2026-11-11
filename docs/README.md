@@ -5,6 +5,15 @@
 > 📍 เอกสารทั้งหมดอยู่ **ใน repo นี้** (มี version control แล้ว)
 > คำสั่งในเอกสารให้รันจาก **root ของ `rust-backend/`** เว้นแต่ระบุไว้เป็นอย่างอื่น
 
+## เอกสารในชุดนี้
+
+| ไฟล์ | เนื้อหา |
+|---|---|
+| [`WORK_PLAN.md`](WORK_PLAN.md) | แผนงาน/บันทึกรายรอบ + ผลตรวจ (round-by-round) |
+| [`PROCESS_FLOW.md`](PROCESS_FLOW.md) | flow ของแต่ละ module (auth / master data / inventory / purchase / HRM) |
+| [`ERP_OVERVIEW.md`](ERP_OVERVIEW.md) | ภาพรวมระบบ + ความเชื่อมโยงระหว่าง module |
+| [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md) | **Job Order v2** — ถอด process จากระบบเดิม (CI3) + design §9–11 + สถานะการทำ §12–13 |
+
 ## ภาพรวม workspace
 
 ระบบ ERP (Inventory · Purchase · HRM Leave · Job Order · Data Center) แยกเป็น 2 repo

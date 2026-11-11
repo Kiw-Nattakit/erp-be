@@ -49,7 +49,9 @@ tags:
     description: Inter-warehouse transfer workflow
   - name: hrm
     description: Employees + leave management
-  - name: job-orders
+  - name: service-jobs
+  - name: service-reports
+  - name: service-materials
   - name: data-centers
   - name: reports
   - name: users
@@ -1080,23 +1082,294 @@ paths:
         '204': { description: Done }
 
   # ---------------------------------------------------------------------------
-  # Job orders
+  # Service Job Order v2 — Group → Vessel → Project → Job (F1)
+  #   + report engine (F2) + วัสดุผูกใบงาน (F3)
+  #   ดู docs/LEGACY_SUPPORT_PROCESS.md §9–11
   # ---------------------------------------------------------------------------
-  /api/modules/job-orders:
+  /api/v1/report-templates:
     get:
-      tags: [job-orders]
-      summary: List job orders (สร้างล่าสุดก่อน, แบ่งหน้า)
-      parameters:
-        - { $ref: '#/components/parameters/Page' }
-        - { $ref: '#/components/parameters/PageSize' }
-        - name: status
-          in: query
-          schema:
-            type: string
-            enum: [pending, in_progress, completed, cancelled]
+      tags: [service-jobs]
+      summary: Checklist templates (5 ชุดเดิม pms/cctv/tvro/voip/vsat + ที่เพิ่มภายหลัง)
+      x-module: job_order
       responses:
         '200':
-          description: Job orders (paginated)
+          description: Templates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReportTemplate' }
+
+  /api/v1/groups:
+    get:
+      tags: [service-jobs]
+      summary: List groups (customer / fleet owner)
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Group' }
+    post:
+      tags: [service-jobs]
+      summary: Create a group
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, example: SC }
+                name: { type: string, example: SC GROUP }
+                kind: { type: string, enum: [customer, fleet] }
+                tax_id: { type: string, nullable: true }
+                address: { type: string, nullable: true }
+                tel: { type: string, nullable: true }
+                email: { type: string, nullable: true }
+      responses:
+        '201': { description: Created }
+
+  /api/v1/groups/{id}/vessels:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Vessels in a group
+      x-module: job_order
+      responses:
+        '200':
+          description: Vessels
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Vessel' }
+    post:
+      tags: [service-jobs]
+      summary: Create a vessel (survey_required = ต้อง Survey ก่อนติดตั้ง)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, example: SCNATA }
+                name: { type: string, example: SC NATA }
+                ves_type: { type: string, nullable: true }
+                callsign: { type: string, nullable: true }
+                imo: { type: string, nullable: true }
+                mmsi: { type: string, nullable: true }
+                year_built: { type: string, nullable: true }
+                flag: { type: string, nullable: true }
+                gross_tonnage: { type: string, nullable: true }
+                home_port: { type: string, nullable: true }
+                survey_required: { type: boolean, default: true }
+      responses:
+        '201': { description: Created }
+
+  /api/v1/vessels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Vessel detail
+      x-module: job_order
+      responses:
+        '200':
+          description: Vessel
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Vessel' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [service-jobs]
+      summary: Update vessel (เช่น toggle survey_required)
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+
+  /api/v1/vessels/{id}/projects:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Projects ของเรือ (1 Project Code = 1 เรือ)
+      x-module: job_order
+      responses:
+        '200':
+          description: Projects
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Project' }
+    post:
+      tags: [service-jobs]
+      summary: สร้าง Project Code ใหม่ภายในเรือ (ไม่ดึงจากที่อื่น)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, example: SET-22SNT001-1 }
+                agreement_start: { type: string, format: date, nullable: true }
+                agreement_end: { type: string, format: date, nullable: true }
+                survey_required: { type: boolean, nullable: true, description: override ของเรือ }
+                note: { type: string, nullable: true }
+      responses:
+        '201': { description: Created }
+        '409': { description: Project Code ซ้ำ }
+
+  /api/v1/vessels/{id}/job-orders:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: ใบงานของเรือ
+      x-module: job_order
+      responses:
+        '200':
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/JobSummary' }
+    post:
+      tags: [service-jobs]
+      summary: สร้างใบงาน (job_no รันอัตโนมัติ YY+4 หลัก) — จุดเดียวกับที่ Calendar ใช้
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id, work_type]
+              properties:
+                project_id: { type: string, format: uuid }
+                work_type:
+                  type: string
+                  enum: [survey, installation, uninstall, preventive_maintenance, corrective_maintenance]
+                description: { type: string, nullable: true }
+                priority: { type: integer, minimum: 0, maximum: 3, default: 1 }
+                due_date: { type: string, format: date, nullable: true }
+                end_date: { type: string, format: date, nullable: true }
+                eta: { type: string, format: date-time, nullable: true }
+                etd: { type: string, format: date-time, nullable: true }
+                products:
+                  type: array
+                  items: { type: string, example: CCTV }
+                assignments:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      employee_id: { type: string, format: uuid, nullable: true }
+                      member_name: { type: string, nullable: true }
+                      role: { type: string, example: leader }
+                override_suspension: { type: boolean, default: false }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '409':
+          description: VESSEL_SUSPENDED — งานทับช่วงที่เรือถูกระงับ (ต้อง override_suspension)
+
+  /api/v1/vessels/{id}/plans:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-jobs]
+      summary: สร้างแผนงาน (planned, ยังไม่มี job_no)
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+
+  /api/v1/vessels/{id}/suspensions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: การระงับบริการของเรือ
+      x-module: job_order
+      responses:
+        '200':
+          description: Suspensions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VesselSuspension' }
+    post:
+      tags: [service-jobs]
+      summary: ระงับบริการทั้งเรือ (to_date = null → ระงับค้างจนกว่าจะสั่งสิ้นสุด)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_date, reason]
+              properties:
+                from_date: { type: string, format: date }
+                to_date: { type: string, format: date, nullable: true }
+                reason: { type: string }
+      responses:
+        '201': { description: Created }
+
+  /api/v1/vessels/{id}/suspensions/{suspension_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: suspension_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [service-jobs]
+      summary: ยกเลิกการระงับ
+      x-module: job_order
+      responses:
+        '200': { description: Cancelled }
+    post:
+      tags: [service-jobs]
+      summary: สิ้นสุดการระงับ (ใช้กับ to_date = null)
+      x-module: job_order
+      responses:
+        '200': { description: Ended }
+
+  /api/v1/job-orders:
+    get:
+      tags: [service-jobs]
+      summary: Process board — list ใบงาน (filter ต่อ tab + ค้นหา + แบ่งหน้า)
+      x-module: job_order
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [planned, created, verify, approve, wait, completed, cancel] } }
+        - { name: group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: vessel_id, in: query, schema: { type: string, format: uuid } }
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: include_plans, in: query, schema: { type: boolean } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: Jobs (paginated)
           content:
             application/json:
               schema:
@@ -1106,57 +1379,67 @@ paths:
                     properties:
                       data:
                         type: array
-                        items: { $ref: '#/components/schemas/JobOrder' }
-        '400':
-          description: Unknown status value
-    post:
-      tags: [job-orders]
-      summary: Create a job order (status = pending)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [order_number, title]
-              properties:
-                order_number: { type: string, example: JO-2026-001 }
-                title: { type: string, example: ซ่อมบำรุงเครื่องจักร ไลน์ 3 }
-                description: { type: string, nullable: true }
-                priority:
-                  type: integer
-                  minimum: 0
-                  maximum: 3
-                  default: 1
-                  description: 0=Low, 1=Normal, 2=High, 3=Critical
-                assignee_id: { type: string, format: uuid, nullable: true }
-                due_date: { type: string, format: date, nullable: true }
-      responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/JobOrder' }
-        '400': { description: Title ว่าง / ข้อมูลไม่ถูกต้อง }
-        '409': { description: เลขที่ใบสั่งงานซ้ำ }
+                        items: { $ref: '#/components/schemas/JobSummary' }
 
-  /api/modules/job-orders/{id}:
+  /api/v1/job-orders/stats:
+    get:
+      tags: [service-jobs]
+      summary: ตัวนับต่อ tab (All / created / verify / approve / wait / completed)
+      x-module: job_order
+      responses:
+        '200': { description: Counts per status }
+
+  /api/v1/job-orders/tree:
+    get:
+      tags: [service-jobs]
+      summary: Working Tree (Group → Vessel → Project → Jobs) + badge งานค้าง + suspension
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: ค้น group/vessel/project/job_no/description }
+      responses:
+        '200': { description: Tree }
+
+  /api/v1/job-orders/calendar:
+    get:
+      tags: [service-jobs]
+      summary: Calendar events (1 event ที่วันเริ่ม + planned chip)
+      x-module: job_order
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: group_id, in: query, schema: { type: string, format: uuid } }
+        - { name: vessel_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Events }
+
+  /api/v1/job-orders/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
-      tags: [job-orders]
-      summary: Get a job order
+      tags: [service-jobs]
+      summary: Job detail (+ products, assignments, attachments, waivers, history, report, materials)
+      x-module: job_order
       responses:
         '200':
-          description: Job order
+          description: Job
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/JobOrder' }
+              schema: { $ref: '#/components/schemas/JobDetail' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
-      tags: [job-orders]
-      summary: Update title / description / priority
-      description: แก้ได้เฉพาะใบที่ยัง `pending` หรือ `in_progress`
+      tags: [service-jobs]
+      summary: แก้ไขข้อมูลใบงาน
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+
+  /api/v1/job-orders/{id}/schedule:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [service-jobs]
+      summary: เลื่อนนัดจาก Calendar (เขียน history action=reschedule)
+      x-module: job_order
       requestBody:
         required: true
         content:
@@ -1164,192 +1447,193 @@ paths:
             schema:
               type: object
               properties:
-                title: { type: string }
-                description: { type: string, nullable: true }
-                priority: { type: integer, minimum: 0, maximum: 3 }
-                assignee_id: { type: string, format: uuid, nullable: true }
                 due_date: { type: string, format: date, nullable: true }
+                end_date: { type: string, format: date, nullable: true }
+                override_suspension: { type: boolean, default: false }
+      responses:
+        '200': { description: Rescheduled }
+        '409': { description: VESSEL_SUSPENDED }
+
+  /api/v1/job-orders/{id}/{action}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: action
+        in: path
+        required: true
+        schema: { type: string, enum: [submit, verify, approve, complete, cancel, return, convert] }
+    post:
+      tags: [service-jobs]
+      summary: |
+        เปลี่ยนสถานะ (state machine): `created →verify→ approve →wait→ completed` + cancel/return
+        · `approve` ของงาน installation ถูกบล็อกด้วย survey gate (409 SURVEY_REQUIRED)
+        · `complete` ต้องมีไฟล์แนบ ≥1 (422 ATTACHMENT_REQUIRED) และถ้ามีรายงานต้อง submit แล้ว
+          (422 REPORT_INCOMPLETE) · `return` ต้องมี `reason`
+      x-module: job_order
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, nullable: true }
       responses:
         '200':
-          description: Updated
+          description: New state
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/JobOrder' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: INVALID_STATUS_TRANSITION — ใบจบ/ยกเลิกแล้วแก้ไม่ได้ }
-    delete:
-      tags: [job-orders]
-      summary: Delete a job order
-      responses:
-        '204': { description: Deleted }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/JobDetail' }
+        '409': { description: INVALID_TRANSITION / SURVEY_REQUIRED / VESSEL_SUSPENDED }
+        '422': { description: ATTACHMENT_REQUIRED / REPORT_INCOMPLETE }
 
-  /api/modules/job-orders/{id}/issues:
+  /api/v1/job-orders/{id}/waivers:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-jobs]
+      summary: ผ่อนผันกติกา (เช่น อนุมัติข้าม survey gate) — ต้องมีเหตุผล
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+
+  /api/v1/job-orders/{id}/attachments:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
-      tags: [job-orders]
-      summary: ประวัติเบิก/คืนอะไหล่ของใบสั่งงาน (อ่านจาก stock ledger)
+      tags: [service-jobs]
+      summary: ไฟล์แนบของงาน
+      x-module: job_order
+      responses:
+        '200': { description: Attachments }
+    post:
+      tags: [service-jobs]
+      summary: อัปโหลดไฟล์แนบ (multipart kind=photo|report|signature|other, jpg/jpeg/png/webp/pdf ≤15MB)
+      x-module: job_order
+      responses:
+        '201': { description: Uploaded }
+        '400': { description: นามสกุล/ขนาดไฟล์ไม่ผ่าน }
+
+  /api/v1/job-orders/{id}/attachments/{attachment_id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: attachment_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [service-jobs]
+      summary: ดาวน์โหลดไฟล์ (ต้องมี token)
+      x-module: job_order
+      responses:
+        '200': { description: Binary }
+    delete:
+      tags: [service-jobs]
+      summary: ลบไฟล์ (ก่อนปิดงานเท่านั้น)
+      x-module: job_order
+      responses:
+        '200': { description: Deleted }
+
+  /api/v1/job-orders/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-reports]
+      summary: รายงานผลของงาน (`null` = ยังไม่เริ่มกรอก)
+      x-module: job_order
       responses:
         '200':
-          description: รายการเบิก (อ้าง reference_type=JOB_ORDER)
+          description: Report หรือ null
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    transaction_id: { type: string, format: uuid }
-                    transaction_number: { type: string }
-                    transaction_type: { type: string, enum: [Issue, Return] }
-                    sku_id: { type: string, format: uuid }
-                    warehouse_id: { type: string, format: uuid }
-                    quantity: { type: number }
-                    notes: { type: string, nullable: true }
-                    created_by: { type: string }
-                    created_at: { type: string, format: date-time }
-        '404': { $ref: '#/components/responses/NotFound' }
-    post:
-      tags: [job-orders]
-      summary: เบิกอะไหล่ให้ใบสั่งงาน (ตัดสต็อกจริง)
-      description: |
-        ตัดสต็อกผ่าน inventory ใน **ธุรกรรมเดียว**: ถ้ารายการใดสต็อกไม่พอ
-        จะไม่มีอะไรถูกตัดเลย (atomic) และ ledger จะบันทึก
-        `transaction_type=Issue`, `reference_type=JOB_ORDER`,
-        `reference_id=<job order id>`
-        ใบที่ `completed` / `cancelled` เบิกไม่ได้
-      parameters:
-        - name: X-Idempotency-Key
-          in: header
-          required: false
-          schema: { type: string }
+                oneOf:
+                  - $ref: '#/components/schemas/JobReport'
+                  - { type: 'null' }
+    put:
+      tags: [service-reports]
+      summary: บันทึกร่างรายงาน (upsert) — draft เท่านั้นที่แก้ได้
+      x-module: job_order
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [warehouse_id, items]
               properties:
-                warehouse_id: { type: string, format: uuid }
-                reason: { type: string, nullable: true }
-                notes: { type: string, nullable: true }
-                items:
-                  type: array
-                  minItems: 1
-                  items:
-                    type: object
-                    required: [sku_id, quantity]
-                    properties:
-                      sku_id: { type: string, format: uuid }
-                      quantity: { type: number, minimum: 0.0001 }
+                template_key: { type: string, example: cctv }
+                header:
+                  type: object
+                  additionalProperties: { type: string }
+                answers:
+                  type: object
+                  description: map ของ code → ค่า (pass/fail, green/red, checked/not_checked, 1-5, วันที่, ข้อความ)
+                  additionalProperties: { type: string }
+                customer_remark: { type: string, nullable: true }
+                customer_comment: { type: string, nullable: true }
       responses:
-        '201':
-          description: ตัดสต็อกสำเร็จ (คืนยอดคงเหลือหลังตัด)
+        '200': { description: Saved (status=draft) }
+        '400': { description: code/ค่าที่ส่งมาไม่ถูกต้อง }
+        '409': { description: REPORT_ALREADY_SUBMITTED }
+
+  /api/v1/job-orders/{id}/report/submit:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-reports]
+      summary: ส่งรายงาน (ต้องตอบครบทุกข้อ required)
+      x-module: job_order
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                signed_by: { type: string, nullable: true, example: คุณกัปตันสมศักดิ์ }
+      responses:
+        '200': { description: Submitted }
+        '422': { description: REPORT_INCOMPLETE (บอก code ที่ยังไม่ตอบ) }
+
+  /api/v1/job-orders/{id}/materials:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-materials]
+      summary: วัสดุที่เบิก/คืนของงาน (อ่านจาก inventory ledger)
+      x-module: job_order
+      responses:
+        '200':
+          description: Materials
           content:
             application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    sku_id: { type: string, format: uuid }
-                    sku_code: { type: string }
-                    sku_name: { type: string }
-                    warehouse_code: { type: string }
-                    quantity_after: { type: number }
-        '400':
-          description: ข้อมูลไม่ถูกต้อง / เบิกจากใบที่จบแล้ว
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/JobMaterials' }
+    post:
+      tags: [service-materials]
+      summary: เบิกวัสดุผูกใบงาน (ตัดสต็อกจริงในธุรกรรมเดียว + รองรับ Idempotency-Key)
+      x-module: job_order
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaterialRequest' }
+      responses:
+        '201': { description: Issued }
+        '400': { description: ข้อมูลไม่ถูกต้อง }
         '409': { description: สต็อกไม่พอ (INSUFFICIENT_STOCK) }
 
-  /api/modules/job-orders/employees:
-    get:
-      tags: [job-orders]
-      summary: พนักงานที่มอบหมายงานได้ (active)
-      responses:
-        '200':
-          description: รายชื่อพนักงาน
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id: { type: string, format: uuid }
-                    employee_number: { type: string }
-                    full_name: { type: string }
-
-  /api/modules/job-orders/{id}/returns:
+  /api/v1/job-orders/{id}/materials/returns:
     parameters:
       - $ref: '#/components/parameters/Id'
     post:
-      tags: [job-orders]
-      summary: คืนอะไหล่ของใบสั่งงาน (เพิ่มสต็อกกลับ)
-      description: |
-        คืนในธุรกรรมเดียวผ่าน inventory ledger (`transaction_type=Return`,
-        `reference_type=JOB_ORDER`) และ **ห้ามคืนเกินยอดที่เบิกไปแล้ว**
-        ของใบงานนั้น — ใบที่ `cancelled` คืนไม่ได้
+      tags: [service-materials]
+      summary: คืนวัสดุของใบงาน (คืนเกินที่เบิกไม่ได้)
+      x-module: job_order
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string } }
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [warehouse_id, items]
-              properties:
-                warehouse_id: { type: string, format: uuid }
-                reason: { type: string, nullable: true }
-                notes: { type: string, nullable: true }
-                items:
-                  type: array
-                  minItems: 1
-                  items:
-                    type: object
-                    required: [sku_id, quantity]
-                    properties:
-                      sku_id: { type: string, format: uuid }
-                      quantity: { type: number, minimum: 0.0001 }
+            schema: { $ref: '#/components/schemas/MaterialRequest' }
       responses:
-        '201':
-          description: คืนสำเร็จ (คืนยอดคงเหลือหลังคืน)
-        '400':
-          description: คืนเกินยอดที่เบิก / ใบงานถูกยกเลิก
-        '404': { $ref: '#/components/responses/NotFound' }
-
-  /api/modules/job-orders/{id}/status:
-    parameters:
-      - $ref: '#/components/parameters/Id'
-    put:
-      tags: [job-orders]
-      summary: Change status (state machine)
-      description: |
-        transition ที่อนุญาต:
-        `pending → in_progress | cancelled`,
-        `in_progress → completed | cancelled`;
-        สถานะปลายทาง `completed` / `cancelled` เปลี่ยนต่อไม่ได้
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [status]
-              properties:
-                status:
-                  type: string
-                  enum: [pending, in_progress, completed, cancelled]
-      responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/JobOrder' }
-        '400': { description: ไม่รู้จักสถานะที่ส่งมา }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: INVALID_STATUS_TRANSITION }
+        '201': { description: Returned }
 
   # ---------------------------------------------------------------------------
   # Data centers
@@ -2081,22 +2365,196 @@ components:
         read_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
 
-    JobOrder:
+    Group:
       type: object
       properties:
         id: { type: string, format: uuid }
-        order_number: { type: string }
-        title: { type: string }
-        description: { type: string, nullable: true }
+        code: { type: string, example: SC }
+        name: { type: string, example: SC GROUP }
+        kind: { type: string, enum: [customer, fleet] }
+        tax_id: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        tel: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        is_active: { type: boolean }
+
+    Vessel:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        group_id: { type: string, format: uuid }
+        code: { type: string, example: SCNATA }
+        name: { type: string, example: SC NATA }
+        ves_type: { type: string, nullable: true }
+        callsign: { type: string, nullable: true }
+        imo: { type: string, nullable: true }
+        mmsi: { type: string, nullable: true }
+        year_built: { type: string, nullable: true }
+        flag: { type: string, nullable: true }
+        gross_tonnage: { type: string, nullable: true }
+        home_port: { type: string, nullable: true }
+        survey_required: { type: boolean, description: ต้อง Survey ก่อน Installation }
+        is_active: { type: boolean }
+
+    Project:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        vessel_id: { type: string, format: uuid }
+        code: { type: string, example: SET-22SNT001-1 }
+        agreement_start: { type: string, format: date, nullable: true }
+        agreement_end: { type: string, format: date, nullable: true }
+        survey_required: { type: boolean, nullable: true, description: 'null = ตามเรือ' }
+        status: { type: string, example: active }
+        note: { type: string, nullable: true }
+
+    JobSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        job_no: { type: string, nullable: true, example: '240079' }
+        plan_no: { type: string, nullable: true, example: PL240001 }
         status:
           type: string
-          enum: [pending, in_progress, completed, cancelled]
+          enum: [planned, created, verify, approve, wait, completed, cancel]
+        work_type:
+          type: string
+          enum: [survey, installation, uninstall, preventive_maintenance, corrective_maintenance]
         priority: { type: integer, minimum: 0, maximum: 3 }
-        assignee_id: { type: string, format: uuid, nullable: true }
-        assignee_name: { type: string, nullable: true }
+        description: { type: string, nullable: true }
         due_date: { type: string, format: date, nullable: true }
+        end_date: { type: string, format: date, nullable: true }
+        return_count: { type: integer }
+        vessel_id: { type: string, format: uuid }
+        vessel_name: { type: string }
+        project_code: { type: string }
+        group_name: { type: string }
+        attachment_count: { type: integer }
+
+    JobDetail:
+      allOf:
+        - $ref: '#/components/schemas/JobSummary'
+        - type: object
+          properties:
+            remark: { type: string, nullable: true }
+            eta: { type: string, format: date-time, nullable: true }
+            etd: { type: string, format: date-time, nullable: true }
+            created_by: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+            group_id: { type: string, format: uuid }
+            group_code: { type: string }
+            project_id: { type: string, format: uuid }
+            products:
+              type: array
+              items: { type: string }
+            equipment: { type: array, items: { type: object } }
+            assignments: { type: array, items: { type: object } }
+            documents: { type: array, items: { type: object } }
+            attachments: { type: array, items: { type: object } }
+            waivers: { type: array, items: { type: object } }
+            history: { type: array, items: { type: object } }
+            report:
+              oneOf:
+                - $ref: '#/components/schemas/JobReport'
+                - { type: 'null' }
+            materials: { $ref: '#/components/schemas/JobMaterials' }
+
+    VesselSuspension:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        vessel_id: { type: string, format: uuid }
+        from_date: { type: string, format: date }
+        to_date: { type: string, format: date, nullable: true, description: 'null = ระงับค้าง' }
+        reason: { type: string }
+        status: { type: string, enum: [scheduled, active, ended, cancelled] }
+        effective_status: { type: string, enum: [scheduled, active, ended] }
+        created_by: { type: string }
+
+    ReportTemplate:
+      type: object
+      properties:
+        key: { type: string, example: cctv }
+        name: { type: string, example: CCTV Preventive Maintenance }
+        product: { type: string, nullable: true }
+        header_fields:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              label: { type: string }
+              kind: { type: string }
+        sections:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              title: { type: string }
+              items:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    code: { type: string, example: '1.1.1' }
+                    label: { type: string }
+                    kind:
+                      type: string
+                      enum: [pass_fail, green_red, checked, score_1_5, date, text, number]
+                    legacy: { type: string, nullable: true, description: คอลัมน์เดิมของ CI3 }
+                    required: { type: boolean, default: true }
+
+    JobReport:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        template_key: { type: string }
+        header:
+          type: object
+          additionalProperties: { type: string }
+        answers:
+          type: object
+          additionalProperties: { type: string }
+        customer_remark: { type: string, nullable: true }
+        customer_comment: { type: string, nullable: true }
+        status: { type: string, enum: [draft, submitted] }
+        signed_by: { type: string, nullable: true }
+        submitted_by: { type: string, nullable: true }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        created_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    JobMaterials:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        job_no: { type: string, nullable: true }
+        issues: { type: array, items: { type: object } }
+        returns: { type: array, items: { type: object } }
+        issued_total: { type: number }
+        returned_total: { type: number }
+        net_total: { type: number }
+
+    MaterialRequest:
+      type: object
+      required: [warehouse_id, items]
+      properties:
+        warehouse_id: { type: string, format: uuid }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [sku_id, quantity]
+            properties:
+              sku_id: { type: string, format: uuid }
+              quantity: { type: number, exclusiveMinimum: 0 }
+        reason: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
 
     DataCenter:
       type: object

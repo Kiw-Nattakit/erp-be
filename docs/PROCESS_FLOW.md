@@ -7,6 +7,10 @@
 >
 > อัปเดตล่าสุด: 2026-11-03 · ตรงกับโค้ดหลังรอบที่ 7 (P2.5 — stock issue)
 > 📍 ไฟล์นี้อยู่ที่ `rust-backend/docs/` — คำสั่งทั้งหมดในเอกสารนี้ให้รันจาก **root ของ `rust-backend/`** เว้นแต่ระบุไว้เป็นอย่างอื่น
+>
+> ⚠️ ส่วน **Job Order** ในเอกสารนี้เป็นของโมดูล `job_order` รุ่นแรก (`/api/modules/job-orders`)
+> ซึ่ง **ถูกแทนที่แล้ว** ด้วย Service Job Order v2 (`/api/v1/job-orders`, Group → Vessel → Project → Job)
+> — ดู [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md) §9–13
 
 ---
 
