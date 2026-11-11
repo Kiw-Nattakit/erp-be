@@ -2,6 +2,9 @@
 name = "central-api"
 version = "0.1.0"
 edition = "2021"
+# `cargo run` has two binaries (the API + the hash-password helper);
+# without this key cargo aborts with "could not determine which binary to run".
+default-run = "central-api"
 
 [lib]
 path = "lib.rs"

@@ -14,12 +14,14 @@ pub mod m20240101_000007_create_warehouse_transfer_table;
 pub mod m20240101_000010_create_leave_tables;
 pub mod m20240101_000011_create_notification_table;
 pub mod m20240101_000012_create_approval_chain_table;
+pub mod m20240102_000000_repair_legacy_table_names;
 pub mod m20240102_000001_stock_constraints;
 pub mod m20240102_000002_hrm_constraints;
 pub mod m20240103_000001_create_users_table;
 pub mod m20240103_000002_create_document_sequences;
 pub mod m20240103_000003_inventory_level_foreign_keys;
 pub mod m20240103_000004_job_order_assignment;
+pub mod m20240104_000001_align_sku_quantity_types;
 
 pub struct Migrator;
 
@@ -44,6 +46,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20240101_000010_create_leave_tables::Migration),
             Box::new(m20240101_000011_create_notification_table::Migration),
             Box::new(m20240101_000012_create_approval_chain_table::Migration),
+            // Heal DBs migrated before the plural-table-names commit (be6ac96):
+            // they still have `warehouse`/`sku`/`inventory_level`/… while these
+            // versions are already recorded as applied.
+            Box::new(m20240102_000000_repair_legacy_table_names::Migration),
             // Integrity constraints on the stock tables
             Box::new(m20240102_000001_stock_constraints::Migration),
             // Integrity constraints on the HRM leave tables
@@ -54,6 +60,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20240103_000002_create_document_sequences::Migration),
             Box::new(m20240103_000003_inventory_level_foreign_keys::Migration),
             Box::new(m20240103_000004_job_order_assignment::Migration),
+            // Fix skus.reorder_point/safety_stock numeric -> bigint (entity is i64)
+            Box::new(m20240104_000001_align_sku_quantity_types::Migration),
         ]
     }
 }

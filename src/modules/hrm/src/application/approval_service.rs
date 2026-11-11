@@ -152,22 +152,13 @@ impl ApprovalService {
                 )
             })?;
 
-        // 5. Convert the reserved pending days into used days.
-        //
-        // The days were reserved when the request was created, so availability
-        // is already reduced - checking `can_deduct` here would always fail when
-        // the reservation consumed the remaining balance.
-        balance
-            .consume_pending(total_days)
-            .map_err(|_| DomainError::InsufficientBalance {
-                requested: total_days,
-                available: balance.available_days() + balance.pending_days,
-            })?;
-
-        self.leave_balance_repo
-            .update_in_tx(&tx, &balance)
-            .await
-            .map_err(|e| DomainError::Repository(e.to_string()))?;
+        // 5. The days were reserved (`pending_days`) when the request was
+        // created, so availability is already reduced. They are converted into
+        // `used_days` only once **every** approval level has signed off (see
+        // step 9) - doing it here would drain `pending_days` at level 1 and make
+        // level 2 fail with INSUFFICIENT_BALANCE (`pending 0 < requested 1`).
+        // The balance row is still fetched/locked here so concurrent approvals
+        // serialise on the same row.
 
         // 7. Update approval record
         approval.approve(comments.clone())?;
@@ -185,7 +176,20 @@ impl ApprovalService {
             .map_err(|e| DomainError::Repository(e.to_string()))?;
 
         if all_approved {
-            // 9. Update leave request status to APPROVED
+            // 9. Final approval: convert the reserved pending days into used days.
+            balance
+                .consume_pending(total_days)
+                .map_err(|_| DomainError::InsufficientBalance {
+                    requested: total_days,
+                    available: balance.available_days() + balance.pending_days,
+                })?;
+
+            self.leave_balance_repo
+                .update_in_tx(&tx, &balance)
+                .await
+                .map_err(|e| DomainError::Repository(e.to_string()))?;
+
+            // 10. Update leave request status to APPROVED
             request.approve(approver_id)?;
 
             self.leave_request_repo

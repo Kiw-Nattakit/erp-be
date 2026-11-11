@@ -156,6 +156,7 @@ pub enum ApprovalChain {
 
 // Reference to Employee table (created in earlier migration)
 #[derive(Iden)]
+#[iden = "employees"]
 pub enum Employee {
     Table,
     Id,
@@ -163,6 +164,7 @@ pub enum Employee {
 
 // Reference to LeaveType table (created in earlier migration)
 #[derive(Iden)]
+#[iden = "leave_types"]
 pub enum LeaveType {
     Table,
     Id,

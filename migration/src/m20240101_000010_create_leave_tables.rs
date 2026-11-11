@@ -571,6 +571,7 @@ pub enum LeaveApproval {
 
 // Reference to Employee table (created in earlier migration)
 #[derive(Iden)]
+#[iden = "employees"]
 pub enum Employee {
     Table,
     Id,

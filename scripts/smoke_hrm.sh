@@ -17,6 +17,7 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
+HRM_PREFIX="/api/modules/hrm"
 
 # Seeded ids from scripts/seed_demo.sql
 EMP_001="55555555-5555-4555-8555-555555555501"   # requester
@@ -30,6 +31,11 @@ TOKEN=""
 
 call() {
   local method="$1" path="$2" body="${3:-}" actor="${4:-}"
+  # Absolute paths (health, auth) pass through; HRM routes get the module prefix.
+  case "$path" in
+    /health|/api*) ;;
+    *) path="$HRM_PREFIX$path" ;;
+  esac
   local args=(
     -s -o /tmp/smoke_hrm_body.json -w '%{http_code}'
     -X "$method" "$BASE_URL$path"
@@ -71,36 +77,35 @@ TYPE_COUNT="$(jq 'length' /tmp/smoke_hrm_body.json)"
 echo "  active leave types = $TYPE_COUNT"
 
 say "3/8 leave balances for EMP-001"
-call GET /leave-balances ""
-EMP_001
+call GET /leave-balances "" "$EMP_001"
 echo "  $(jq -r '.[] | "  \(.leave_type_code): available \(.available_days) (entitled \(.entitled_days), pending \(.pending_days))"' /tmp/smoke_hrm_body.json)"
 
 say "4/8 submit annual leave $START_DATE ($TOTAL_DAYS day(s), 2 approval levels)"
-call POST /leave-requests "{\"leave_type_id\":\"$ANNUAL\",\"start_date\":\"$START_DATE\",\"end_date\":\"$END_DATE\",\"total_days\":$TOTAL_DAYS,\"reason\":\"smoke test\"}"
+call POST /leave-requests "{\"leave_type_id\":\"$ANNUAL\",\"start_date\":\"$START_DATE\",\"end_date\":\"$END_DATE\",\"total_days\":$TOTAL_DAYS,\"reason\":\"smoke test\"}" "$EMP_001"
 REQUEST="$(json_field .id)"
 echo "  request id = $REQUEST (status $(json_field .status))"
 
 say "5/8 balance must now show $TOTAL_DAYS pending day(s)"
-call GET /leave-balances "" EMP_001
+call GET /leave-balances "" "$EMP_001"
 echo "  $(jq -r '.[] | select(.leave_type_code=="ANNUAL") | "  pending \(.pending_days), available \(.available_days)"' /tmp/smoke_hrm_body.json)"
 
 say "6/8 EMP-002 pending approvals + approve level 1"
-call GET /approvals/pending "" EMP_002
+call GET /approvals/pending "" "$EMP_002"
 echo "  pending rows = $(jq 'length' /tmp/smoke_hrm_body.json)"
-call POST "/approvals/$REQUEST/approve" '{"comments":"ok from level 1"}' EMP_002
+call POST "/approvals/$REQUEST/approve" '{"comments":"ok from level 1"}' "$EMP_002"
 echo "  status = $(json_field .status) (expect PARTIALLY_APPROVED)"
 
 say "7/8 EMP-003 approves level 2 (final)"
-call GET /approvals/pending "" EMP_003
-call POST "/approvals/$REQUEST/approve" '{"comments":"ok from level 2"}' EMP_003
+call GET /approvals/pending "" "$EMP_003"
+call POST "/approvals/$REQUEST/approve" '{"comments":"ok from level 2"}' "$EMP_003"
 echo "  status = $(json_field .status) (expect APPROVED)"
 
 say "8/8 balance: pending released, used increased; notification created"
-call GET /leave-balances "" EMP_001
+call GET /leave-balances "" "$EMP_001"
 jq -r '.[] | select(.leave_type_code=="ANNUAL") | "  used \(.used_days), pending \(.pending_days), available \(.available_days)"' /tmp/smoke_hrm_body.json
-call GET /notifications "" EMP_001
+call GET /notifications "" "$EMP_001"
 echo "  notifications = $(jq 'length' /tmp/smoke_hrm_body.json)"
-call GET /notifications/unread-count "" EMP_001
+call GET /notifications/unread-count "" "$EMP_001"
 echo "  unread = $(json_field .count)"
 
 say "ALL HRM SMOKE CHECKS PASSED"

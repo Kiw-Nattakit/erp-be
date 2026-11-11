@@ -205,13 +205,12 @@ pub async fn delete_job_order(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// สร้าง router (รองรับทั้ง `/api/modules/job-orders` และแบบมี `/` ปิดท้าย)
+/// สร้าง router (nest ที่ `/api/modules/job-orders` — axum 0.7 ปฏิเสธ path ว่าง)
 pub fn create_router(service: Arc<JobOrderService>) -> Router {
     let state = AppState { service };
 
     Router::new()
         .route("/", get(list_job_orders).post(create_job_order))
-        .route("", get(list_job_orders).post(create_job_order))
         .route(
             "/:id",
             get(get_job_order)
