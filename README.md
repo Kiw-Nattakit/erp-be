@@ -54,12 +54,8 @@ Body: {"username": "admin", "password": "admin123"}
 
 ## Demo Credentials
 
-`admin/admin123` is created by the `m20240104_000002_seed_bootstrap_admin`
-migration on a **empty** `users` table (override with `BOOTSTRAP_ADMIN_USERNAME` /
-`BOOTSTRAP_ADMIN_PASSWORD`), so a freshly migrated database can log in without
-any seed. Change that password on a real deployment.
-
-The other accounts come from `scripts/seed_demo.sql`:
+Accounts come from `scripts/seed_demo.sql` (no migration seeds a user - an empty
+`users` table means nobody can log in until the seed or a manual `INSERT` runs):
 
 | Username | Password | Role |
 |----------|----------|------|

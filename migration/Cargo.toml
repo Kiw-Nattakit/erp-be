@@ -11,5 +11,3 @@ regex = "=1.10.0"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 sea-orm = { version = "0.12", features = ["runtime-tokio-native-tls", "sqlx-postgres", "uuid", "chrono"] }
-# PBKDF2 hashing for the bootstrap admin (m20240104_000002_seed_bootstrap_admin)
-common = { path = "../src/common" }

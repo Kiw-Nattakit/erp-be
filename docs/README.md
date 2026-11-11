@@ -28,14 +28,14 @@ export JWT_SECRET=$(openssl rand -hex 32)      # จำเป็น — API ไ�
 docker compose up -d --build                   # postgres:5433 (host), api:8080, frontend:3000
 
 psql "postgres://postgres:postgres@localhost:5433/central_api" \
-     -f rust-backend/scripts/seed_demo.sql     # ข้อมูลตัวอย่าง (ทางเลือก — admin มีอยู่แล้ว)
+     -f rust-backend/scripts/seed_demo.sql     # ข้อมูลตัวอย่าง + user ทดสอบ (จำเป็น)
 
 open http://localhost:3000
 ```
 
-**ไม่ต้อง seed ก็เข้าได้:** migration `m20240104_000002_seed_bootstrap_admin`
-สร้างบัญชี `admin/admin123` ให้อัตโนมัติเมื่อตาราง `users` ยังว่าง (กำหนดเองได้ด้วย
-`BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` — บน production ต้องเปลี่ยนรหัสทันที)
+**ต้อง seed ก่อนถึงจะ login ได้:** ไม่มี migration ไหนสร้าง user — ถ้าตาราง `users`
+ว่าง `POST /api/auth/login` จะได้ 401 เสมอ (`seed_demo.sql` เขียนแบบ `ON CONFLICT`
+รันซ้ำได้)
 
 บัญชีทดสอบ: `admin/admin123` · `hrm_mgr/hrm123` · `inv_mgr/inv123` · `purchase_mgr/purchase123` · `readonly/read123`
 
