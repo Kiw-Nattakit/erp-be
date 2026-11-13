@@ -26,8 +26,8 @@
 
 | Module | Description |
 |--------|-------------|
-| **Inventory** | จัดการสินค้าคงคลัง, SKU, Warehouse |
-| **Job Order** | จัดการใบสั่งงาน/ใบสั่งผลิต |
+| **Inventory** | จัดการสินค้าคงคลัง, SKU, Warehouse, ledger + write-off |
+| **Job Order (v2)** | ใบงานบริการ: `Group → Company → Vessel → Project → Job` + master data (จังหวัด/ท่าเรือ/ผลิตภัณฑ์/SN/ผู้ติดต่อ) + report + วัสดุ/ต้นทุน + recurrence · ตาราง `service_*` · path `/api/v1/*` (โมดูล `job_orders` เดิมถูกลบแล้ว) |
 | **HRM** | จัดการพนักงาน, วันลา, การอนุมัติ |
 | **Data Center** | จัดการศูนย์ข้อมูล |
 | **Purchase** | จัดการการซื้อ, ผู้จัดจำหน่าย |
@@ -160,11 +160,16 @@ PATCH  /api/inventory/{id}     # Update item
 DELETE /api/inventory/{id}     # Delete item
 ```
 
-### Job Orders
+### Job Orders (v2 — `/api/v1/job-orders`)
 ```
-GET    /api/job-orders         # List orders
-POST   /api/job-orders         # Create order
+GET    /api/v1/job-orders/tree         # Working Tree: Group ▸ Company ▸ Vessel ▸ Project ▸ Job
+GET    /api/v1/job-orders              # list (paginated)
+POST   /api/v1/job-orders              # สร้างใบงาน/แผน
+GET    /api/v1/job-orders/:id          # detail + report + materials + cost
+POST   /api/v1/job-orders/:id/submit   # (รวม approve/start/complete/suspend/…)
 ```
+> path `/api/modules/job-orders` และ `/api/job-orders` เป็นของโมดูล **legacy ที่ถูกลบแล้ว** — อย่าใช้
+> flow เต็มดูที่ [`PROCESS_FLOW.md` §10.1](PROCESS_FLOW.md) และ [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md)
 
 ### Data Centers
 ```

@@ -361,6 +361,9 @@ DELETE /api/users/:id        ปิดใช้งาน (soft delete)
 
 (Route: `/api/v1/warehouses`, `/api/v1/skus`, `/api/v1/suppliers` — module `warehouse` / `sku` / `supplier`)
 
+> master data ของงานบริการ (module `job_order`) แยกอีกชุด: `/api/v1/{companies,ports,provinces,products,serials}`
+> — หน้า UI คือ `/service-config` · รายละเอียดอยู่ที่ [`LEGACY_SUPPORT_PROCESS.md` §14.2](LEGACY_SUPPORT_PROCESS.md)
+
 ```
 GET  /api/v1/warehouses?active_only=true&page=1&page_size=20
   → handler.list_warehouses → service → repository.find_all(filter, page)
@@ -427,7 +430,18 @@ GET /api/v1/inventory/transactions?sku_id=&warehouse_id=&transaction_type=&page=
   → ledger: TransferOut (ต้นทาง) + TransferIn (ปลายทาง)
 ```
 
-### 7.5 เริ่มงานกับ inventory ยังไง
+### 7.5 ตัดจำหน่าย (`POST /api/v1/inventory/write-off`)
+
+```
+{sku_id, warehouse_id, quantity(ต้อง > 0), reason, notes?}
+  → reason ต้องเป็น expired | damaged | scrap | lost (อย่างอื่น → 400)
+  → ใช้กลไกเดียวกับ adjust แต่ qty = -quantity
+  → ledger: transaction_type="WriteOff" prefix "WO",
+            location_type = EXPIRED (expired) / SCRAP (damaged|scrap|lost)
+  → 201 { inventory, message }
+```
+
+### 7.6 เริ่มงานกับ inventory ยังไง
 
 1. อ่าน `stock_service.rs` — `adjust()` คือหัวใจ (transaction + lock + idempotency) `issue()`/`transfer()` เรียกใช้ต่อ
 2. entity ที่ `infrastructure/db/stock.rs` (`levels`, `transactions`, `skus`, `warehouses`)
@@ -483,15 +497,20 @@ POST /api/v1/purchase/orders
 ```
 POST /api/v1/purchase/receipts
 { po_id?, warehouse_id, received_by, notes?,
-  line_items:[{sku_id, received_quantity, unit?, condition_notes?}] }
+  line_items:[{sku_id, received_quantity, unit?, condition_notes?, serial_numbers?[]}] }
    │
    ├─ 1) repo.save_gr()                        → insert goods_receipt + gr_line_item
+   │     (line_items[].serial_numbers[] ตรวจ: จำนวน = received_quantity,
+   │      ซ้ำในใบเดียว, ต้องว่างใน sku_serials ก่อน)
    ├─ 2) post_receipt_to_stock()  (ถ้า service มี db)
    │     ทุกลายการ → stock_service::adjust(+qty,
    │        reference = GOODS_RECEIPT/gr.id,
    │        idempotency_key = "{gr_number}:{sku_id}")
    │     ⇒ ยอดใน inventory_levels เพิ่ม + ledger มี GoodsReceipt
-   └─ 3) apply_receipt_to_po()
+   ├─ 3) ensure_serials_available()             → 400 ถ้า SN ไม่ว่าง (issued/installed)
+   ├─ 4) register_received_serials()  (ถ้ามี SN)
+   │        upsert sku_serials (sku_id, serial_number) status = in_stock ผูกคลังของใบรับ
+   └─ 5) apply_receipt_to_po()
          บวก received_quantity ต่อ SKU → ถ้าครบทุกบรรทัด = RECEIVED + received_at
          ถ้าไม่ครบ = PARTIALLY_RECEIVED
 ```
@@ -588,153 +607,48 @@ PUT  /notifications/read-all              → 204
 
 ## 10. Flow: Job Order / Data Center / Reports
 
-### 10.1 Job Order — วงจรงานครบ (module `job_order`)
+### 10.1 Job Order v2 — วงจรงานครบ (module `job_order`)
 
-**โครงสร้าง**: มี application service แล้ว (`JobOrderService`) — handler ไม่แตะ repository ตรง ๆ
+> ⚠️ โมดูล `job_orders` เดิม (path `/api/modules/job-orders`, state `pending → in_progress → completed`)
+> ถูก **ลบทิ้งแล้ว** ใน migration `m20240105_000002_drop_legacy_job_orders` แทนด้วย Job Order **v2**
+> รายละเอียดเชิง process (ถอดจากระบบเดิม CI3 + design §9–§14) อยู่ที่
+> [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md) — ที่นี่สรุปเฉพาะทางเดินของ request
 
-```
-domain/entity.rs        JobOrder + JobOrderStatus + Priority
-                        ├─ new()/with_description()   validate title, status = pending
-                        ├─ update_details()           แก้ title/description/priority
-                        └─ change_status()            บังคับ state machine
-application/service.rs  list / get / create / update / change_status / delete
-                        └─ ตรวจเลขซ้ำ (find_by_order_number) ก่อน insert
-infrastructure/         SeaORM model `job_orders` + repository (list/status filter, update)
-presentation/rest/      handler 6 route + map error → 400/404/409
-```
-
-**State machine**
+**ลำดับชั้นข้อมูล**: `Group → Company → Vessel → Project → Job Order → (Equipment / Materials / Report)`
 
 ```
-                 ┌──────────────────────────────► cancelled
-                 │                                   ▲
-   pending ──────┴──► in_progress ──────────────────┘
-                          │
-                          └──────► completed
-
-เปลี่ยนจาก completed / cancelled ต่อไม่ได้ (409 INVALID_STATUS_TRANSITION)
+GET    /api/v1/job-orders/tree            Working Tree ( Group ▸ Company ▸ Vessel ▸ Project ▸ Job )
+GET    /api/v1/job-orders/stats           ตัวนับต่อขั้น (Process board)
+GET    /api/v1/job-orders?status=&page=   list (paginated envelope)
+GET    /api/v1/job-orders/calendar?from=&to=
+POST   /api/v1/job-orders                 สร้างใบงาน/แผน (ต้องมี vessel context + products[])
+GET    /api/v1/job-orders/:id             detail (equipment, documents, report, materials, cost)
+PUT    /api/v1/job-orders/:id             แก้รายละเอียด
+POST   /api/v1/job-orders/:id/{submit,verify,approve,start,suspend,resume,complete,cancel}
+POST   /api/v1/job-orders/:id/{waive-survey,reschedule,reject}
+POST   /api/v1/job-orders/:id/{materials/issue,materials/return}
+POST   /api/v1/job-orders/:id/{equipment,documents,attachments}   (เพิ่ม/ลบของใบงาน)
+GET    /api/v1/job-orders/notifications   กล่องแจ้งเตือนต่อขั้น (unread + รายการ)
 ```
 
-**Endpoint**
-
-| Method | Path | ผล |
-|---|---|---|
-| GET | `/api/modules/job-orders?status=` | list (เรียงใหม่→เก่า, กรองสถานะได้) |
-| POST | `/api/modules/job-orders` | สร้าง → `201`, status = `pending`, เลขซ้ำ → `409` |
-| GET | `/api/modules/job-orders/:id` | ดูใบเดียว |
-| PUT | `/api/modules/job-orders/:id` | แก้ title/description/priority (เฉพาะ pending/in_progress) |
-| PUT | `/api/modules/job-orders/:id/status` | เปลี่ยนสถานะตาม state machine |
-| POST | `/api/modules/job-orders/:id/issues` | เบิกอะไหล่ → ตัดสต็อกจริง (atomic) |
-| GET | `/api/modules/job-orders/:id/issues` | ประวัติเบิก/คืนของใบงาน |
-| POST | `/api/modules/job-orders/:id/returns` | คืนอะไหล่ → เพิ่มสต็อกกลับ (คืนเกินที่เบิกไม่ได้) |
-| GET | `/api/modules/job-orders/employees` | พนักงานที่มอบหมายงานได้ (dropdown) |
-| DELETE | `/api/modules/job-orders/:id` | ลบ (`404` ถ้าไม่มี) |
-
-**Flow: สร้าง → เริ่ม → ปิด**
+**state machine (v2, final draft §10.5)**
 
 ```
-UI (components/JobOrder/JobOrder.tsx)
-  │  1) กด "สร้างใบสั่งงาน" → POST /api/modules/job-orders
-  │       body {order_number, title, description?, priority}
-  ▼
-require_auth → require_module("job_order")
-  ▼
-JobOrderService::create
-  ├─ JobOrder::with_description(...)     title ว่าง → 400 INVALID_TITLE
-  ├─ find_by_order_number() ซ้ำ?         → 400 VALIDATION_ERROR
-  └─ repo.save()                          → INSERT job_orders (status=pending)
-  ▼
-201 JobOrderResponse {id, order_number, title, description, status, priority,
-                      created_at, updated_at}
-  ▼
-UI แสดงปุ่มตาม ALLOWED_TRANSITIONS[status] (ซ่อนปุ่มที่ไม่ valid)
-
- 2) กด ▶ "เริ่มงาน"   → PUT /:id/status {"status":"in_progress"}
-      change_status() ตรวจ transition → UPDATE status + updated_at
-      ปุ่มที่เหลือเปลี่ยนเป็น "ปิดงาน" / "ยกเลิก"
- 3) กด ✓ "ปิดงาน"     → PUT /:id/status {"status":"completed"} → จบ (แก้/เปลี่ยนต่อไม่ได้)
- 3') กด ⛔ "ยกเลิก"   → PUT /:id/status {"status":"cancelled"}
+planned → submit → verify → approve → start → complete
+                ↘ reject ↗        ↘ suspend (ระดับเรือ) ↗
+survey → (survey gate) → installation   ·   preventive_maintenance มี recurrence ได้
 ```
 
-**Error ที่ frontend ต้องรับ**
+**กติกาสำคัญที่บังคับอยู่ใน service** (ไม่ใช่ที่ UI)
 
-| HTTP | code | เกิดเมื่อ |
-|---|---|---|
-| 400 | `INVALID_TITLE` | title ว่าง/มีแต่ช่องว่าง |
-| 400 | `VALIDATION_ERROR` | เลขที่ซ้ำ, สถานะที่ไม่รู้จัก |
-| 404 | `NOT_FOUND` | ไม่พบ id |
-| 409 | `INVALID_STATUS_TRANSITION` | กระโดดข้ามสถานะ (เช่น pending → completed) หรือแก้ใบที่จบแล้ว |
-| 409 | `INSUFFICIENT_STOCK` | เบิกอะไหล่เกินยอดคงเหลือ (ไม่ตัดอะไรเลย) |
-| 400 | `VALIDATION_ERROR` | เบิกจากใบที่จบ/ยกเลิกแล้ว, SKU ซ้ำ, จำนวน ≤ 0 |
+| กติกา | error ที่คืน |
+|---|---|
+| ใบ installation ต้องมี survey ที่ปิดแล้ว หรือมี waiver | `409 SURVEY_REQUIRED` |
+| เรือถูกระงับบริการ → ทุกใบของเรือนั้นเริ่มงานไม่ได้ (ยกเว้น override) | `409 VESSEL_SUSPENDED` |
+| ปิดงานได้เมื่อ report `submitted` และไฟล์แนบครบ | `422 REPORT_INCOMPLETE` |
+| เบิก/คืนวัสดุผ่าน `stock_service` ธุรกรรมเดียว (ไม่ตัดสต็อกบางส่วน) | `409 INSUFFICIENT_STOCK` |
+| ปิดงาน PM ที่มี `recurrence_rule` → สร้างใบรอบถัดไป (planned) ให้เอง | — |
 
-**Flow: เบิกอะไหล่ให้ใบสั่งงาน (ตัดสต็อกจริง)**
-
-```
-UI: ปุ่ม 🛒 "เบิกอะไหล่" (เฉพาะใบที่ pending / in_progress)
-    → drawer: เลือกคลัง + หลายบรรทัด (SKU, จำนวน) + เหตุผล/หมายเหตุ
-    → POST /api/modules/job-orders/:id/issues
-        { warehouse_id, items:[{sku_id, quantity}], reason?, notes? }
-  ▼
-JobOrderService::issue_materials
-  ├─ เช็คสถานะใบงาน (completed/cancelled → 400)
-  └─ inventory::stock_service::issue_batch(...)        ★ ธุรกรรมเดียว
-       ├─ validate: items ไม่ว่าง, ไม่มี SKU ซ้ำ, qty > 0
-       ├─ BEGIN
-       ├─ idempotent replay ถ้า X-Idempotency-Key เคยใช้
-       ├─ SELECT … FOR UPDATE inventory_levels เรียงตาม sku_id (กัน deadlock)
-       ├─ ตรวจสต็อกให้ครบ **ทุกบรรทัดก่อน** → ถ้าขาดแม้บรรทัดเดียว = ไม่ตัดเลย
-       ├─ UPDATE ระดับสต็อก + INSERT ledger ต่อบรรทัด
-       │     transaction_type=Issue, reference_type=JOB_ORDER,
-       │     reference_id=<job_order.id>, reference_number=<order_number>
-       └─ COMMIT
-  ▼
-201 [{sku_id, sku_code, sku_name, warehouse_code, quantity_after}]
-  ▼
-drawer รีเฟรชตาราง "อะไหล่ที่เบิกไปแล้ว" (GET /:id/issues) + ตารางใบงานรีเฟรช
-```
-
-**อ่านประวัติการเบิก**
-
-| Method | Path | ผล |
-|---|---|---|
-| GET | `/api/modules/job-orders/:id/issues` | รายการที่เบิกไปแล้ว (อ่านจาก `inventory_transactions` ที่ `reference_type=JOB_ORDER`) |
-
-**หมายเหตุสิทธิ์**: endpoint นี้อยู่ใต้ module `job_order` — ผู้ใช้ที่มี `job_order`
-แต่ไม่มี `inventory` ก็เบิกได้ (ตัดสต็อกผ่าน service ภายใน ไม่ได้เรียก API ข้าม module)
-ถ้าองค์กรต้องการแยกสิทธิ์ "เบิกของ" ออก ต้องเพิ่ม guard เฉพาะเส้นนี้
-
-**Flow: คืนอะไหล่ (Return)**
-
-```
-UI: ปุ่ม ↩ "คืนอะไหล่" (ใบที่ไม่ถูกยกเลิก) → drawer โหมด return
-    → POST /api/modules/job-orders/:id/returns
-        { warehouse_id, items:[{sku_id, quantity}], reason?, notes? }
-  ▼
-JobOrderService::return_materials
-  ├─ ใบ cancelled → 400
-  └─ inventory::stock_service::return_batch(...)      ★ ธุรกรรมเดียว
-       ├─ BEGIN
-       ├─ ตรวจ "คืนเกินยอดที่เบิก" จาก ledger ของเอกสารนี้
-       │     (ผลรวม Issue − Return ต่อ SKU) → เกิน = 400
-       ├─ lock inventory_levels เรียงตาม sku_id
-       ├─ UPDATE quantity += , version + 1
-       ├─ INSERT ledger: transaction_type=Return, quantity เป็นบวก
-       └─ COMMIT
-  ▼
-201 [{sku_code, quantity_after}]
-```
-
-**ผู้รับผิดชอบ & กำหนดเสร็จ**
-
-| field | ที่มา | กติกา |
-|---|---|---|
-| `assignee_id` | `employees.id` (อ่านอย่างเดียวจากตารางของ module hrm) | FK `ON DELETE SET NULL` — พนักงานลาออกใบงานไม่หาย |
-| `assignee_name` | เติมจาก `employees` ตอนตอบ response | query ชื่อครั้งเดียวต่อชุด (ไม่ N+1) |
-| `due_date` | วันที่ (ระดับวัน) | ตั้งย้อนหลังไม่ได้ (400), UI แสดงป้าย "เลยกำหนด" เมื่อเลยวันและงานยังไม่จบ |
-
-**ที่ยังไม่ผูกกัน**
-
-- pagination ฝั่ง server (list ใบงานคืนทั้งหมด)
 
 ### 10.2 Data Center (`/api/modules/data-centers`)
 
@@ -824,16 +738,19 @@ users table:
 
 | Endpoint group | Module (สิทธิ์) | Handler | ตาราง DB หลัก |
 |---|---|---|---|
-| `/api/auth/*` | — (public เฉพาะ login) | `main.rs` | `users` |
+| `/api/auth/*` | — (public เฉพาะ login) | `src/main.rs` | `users` |
+| `/api/users/*` | `admin` (role) | `modules/users/.../rest/handler.rs` | `users` |
 | `/api/v1/warehouses` | `warehouse` | `modules/warehouse/.../rest/handler.rs` | `warehouses` |
 | `/api/v1/skus` | `sku` | `modules/sku/.../rest/handler.rs` | `skus` |
 | `/api/v1/suppliers` | `supplier` | `modules/supplier/.../rest/handler.rs` | `suppliers` |
-| `/api/v1/inventory` | `inventory` | `inventory/.../rest/stock_handler.rs` | `inventory_levels`, `inventory_transactions` |
+| `/api/v1/inventory` | `inventory` | `modules/inventory/.../rest/stock_handler.rs` | `inventory_levels`, `inventory_transactions` |
 | `/api/v1/transfers` | `inventory` | `modules/transfer/.../rest/handler.rs` | `warehouse_transfers` |
-| `/api/v1/purchase/*` | `purchase` | `modules/purchase/.../rest/handler.rs` | `purchase_requisition/order`, `goods_receipt`, line items |
+| `/api/v1/purchase/*` | `purchase` | `modules/purchase/.../rest/handler.rs` | `purchase_requisition/order`, `goods_receipt`, `gr_line_item` |
+| `/api/modules/inventory` | `inventory` | (legacy path — ยังตอบอยู่) | เหมือน `/api/v1/inventory` |
 | `/api/modules/hrm/*` | `hrm` | `modules/hrm/.../rest/handler.rs` | `employees`, `leave_*`, `approval_chains`, `notifications` |
-| `/api/modules/job-orders` | `job_order` | `modules/job_order/.../rest/handler.rs` | `job_orders` |
 | `/api/modules/data-centers` | `data_center` | `modules/data_center/.../rest/handler.rs` | `data_centers` |
+| `/api/v1/job-orders`, `/groups`, `/companies`, `/vessels` | `job_order` | `modules/service_job/.../rest/handler.rs` | `service_jobs`, `projects`, `service_companies`, `vessels`, `vessel_*` |
+| `/api/v1/{ports,provinces,products,serials,contacts}` | `job_order` (master data) | เหมือนข้างบน | `service_ports`, `service_provinces`, `service_products`, `sku_serials` |
 | `/api/reports/*` | `inventory` | `src/orchestrator.rs` | (อ่านข้ามตาราง) |
 
 ### 12.2 หน้าจอ ↔ hook ↔ service
@@ -843,34 +760,59 @@ users table:
 | `/dashboard` | `Dashboard/Dashboard.tsx` | — | `/api/reports/system-overview` |
 | `/inventory` | `Inventory/Inventory.tsx` | `useInventory`, `useTransfer` | `inventoryService`, `transferService` |
 | `/hrm` | `Hrm/Hrm.tsx` | `useLeave` | `hrmService` |
-| `/job-orders` | `JobOrder/JobOrder.tsx` | `useJobOrders` | `jobOrderService` |
+| `/job-orders` | `ServiceJob/ServiceJob.tsx` | `useServiceJob` (+`useJobNotifications`) | `serviceJobService` |
+| `/service-config` | `ServiceConfig/ServiceConfig.tsx` | — | `serviceConfigService` |
 | `/data-centers` | `DataCenter/DataCenter.tsx` | `useDataCenters` | `dataCenterService` |
+| `/users` | `Users/UsersPage.tsx` | `useUsers` | `userService` |
 | (ในหน้า Inventory) รับเข้า | `Inventory/Inbound/Inbound.tsx` | `usePurchase` | `purchaseService` |
-| (ในหน้า Inventory) เบิกจ่าย | `Inventory/Outbound/Outbound.tsx` | — | `inventoryService.getTransactions/issueStock` |
+| (ในหน้า Inventory) เบิกจ่าย / write-off | `Inventory/Outbound/Outbound.tsx`, `Inventory/drawers/WriteOffDrawer.tsx` | — | `inventoryService.issueStock/writeOff` |
 
 ### 12.3 migration ที่มีอยู่ (เรียงตามลำดับรัน)
 
+> ลำดับจริงดูที่ `migration/src/lib.rs` (`Migrator::migrations()`) — ⚠️ วันที่ในชื่อไฟล์ซ้ำกันได้
+> (เช่น `m20240101_000001_*` มี 2 ไฟล์) ลำดับที่รันคือลำดับใน `lib.rs` ไม่ใช่การเรียงชื่อ
+
 ```
-m20240101_000001_create_inventory_table          inventory_items (legacy)
-m20240101_000001_create_warehouse_table          warehouses
-m20240101_000002_create_sku_table                skus
-m20240101_000002_create_job_order_table          job_orders
-m20240101_000003_create_inventory_level_table    inventory_levels
-m20240101_000003_create_data_center_table        data_centers
-m20240101_000004_create_supplier_table           suppliers
-m20240101_000004_create_employee_table           employees
-m20240101_000005_create_purchase_tables          purchase_requisition/order + line items
-m20240101_000006_create_goods_receipt_...        goods_receipt + gr_line_item + inventory_transactions
-m20240101_000007_create_warehouse_transfer_...   warehouse_transfers
-m20240101_000010_create_leave_tables             leave_types/balances/requests/approvals
-m20240101_000011_create_notification_table       notifications
-m20240101_000012_create_approval_chain_table     approval_chains
-m20240102_000001_stock_constraints               unique/check ของสต็อก
-m20240102_000002_hrm_constraints                 unique ของ leave
-m20240103_000001_create_users_table              users
+-- core / legacy
+m20240101_000001_create_inventory_table              inventory_items (legacy)
+m20240101_000002_create_job_order_table              job_orders (legacy — ถูกลบที่ m20240105_000002)
+m20240101_000003_create_data_center_table            data_centers
+m20240101_000004_create_employee_table               employees
+m20240101_000001_create_warehouse_table              warehouses
+m20240101_000002_create_sku_table                    skus
+m20240101_000003_create_inventory_level_table        inventory_levels
+m20240101_000004_create_supplier_table               suppliers
+m20240101_000005_create_purchase_tables              purchase_requisition/order + line items
+m20240101_000006_create_goods_receipt_and_transaction_tables   goods_receipt, gr_line_item, inventory_transactions
+m20240101_000007_create_warehouse_transfer_table     warehouse_transfers
+m20240101_000010_create_leave_tables                 leave_types / balances / requests / approvals
+m20240101_000011_create_notification_table           notifications
+m20240101_000012_create_approval_chain_table         approval_chains
+-- repair + constraints
+m20240102_000000_repair_legacy_table_names           แก้ชื่อตาราง legacy
+m20240102_000001_stock_constraints                   unique (sku,warehouse), CHECK qty >= 0, idempotency
+m20240102_000002_hrm_constraints                     unique ของ leave
+-- users / documents
+m20240103_000001_create_users_table                  users
+m20240103_000002_create_document_sequences           เลขรันเอกสาร
+m20240103_000003_inventory_level_foreign_keys        FK ของ inventory_levels
+m20240103_000004_job_order_assignment                ผู้รับผิดชอบ/กำหนดเสร็จ (legacy job_orders)
+m20240104_000001_align_sku_quantity_types            ปรับชนิดจำนวนเป็น numeric
+-- Job Order v2
+m20240105_000001_create_service_job_tables           service_groups/vessels/projects/jobs + equipment/products/assignments
+m20240105_000002_drop_legacy_job_orders              ลบ job_orders เดิม
+m20240106_000001_create_job_reports                  service_job_reports (template + answers)
+m20240106_000002_job_detail_fields                   port_name/port_province/contact_id, vessels.voip_no
+-- F4 (รอบที่ 20)
+m20240107_000001_f4_costs_recurrence_registry        skus.standard_cost, ledger.unit_cost, recurrence, vessel_equipment
+m20240107_000002_job_notification_recipient          notifications.recipient_user_id → users
+-- รอบที่ 21
+m20240108_000001_create_service_companies            service_companies + vessels.company_id (NOT NULL)
+m20240109_000001_service_master_data                 service_provinces/ports/products, sku_serials, vessel_equipment.sku_id
+m20240110_000001_gr_line_serials                     gr_line_item.serial_numbers
+m20240111_000001_inventory_location_writeoff         ledger location/write_off_reason, sku_serials.expires_at + expired
 ```
 
----
 
 ## 13. ข้อควรระวัง
 

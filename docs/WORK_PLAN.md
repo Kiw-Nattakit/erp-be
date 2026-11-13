@@ -757,3 +757,39 @@ cd central-api-frontend && npx tsc -b && npx oxlint && npm run build   # ทั�
 
 **ยังค้างของ F4**: พิมพ์เอกสาร/PDF (§13.1 ข้อ 2), migrate ข้อมูลเก่า (§13.1 ข้อ 7)
 และการคลิกทดสอบ UI บนเบราว์เซอร์จริง (sandbox ไม่มี Chromium)
+
+---
+
+## 2.21 รอบที่ 21 — ชั้น Company · Service master data · ทะเบียน SN · write-off
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | migration: ตาราง `service_companies` + `vessels.company_id` — backfill ให้ทุก Group มีบริษัทเริ่มต้น 1 บริษัท (คัดลอก code/name/ที่อยู่/เลขภาษีของ Group) แล้วย้ายเรือเดิมเข้า บริษัทนั้นก่อนบังคับ `NOT NULL` | `migration/src/m20240108_000001_create_service_companies.rs` |
+| 2 | migration: master data ฝั่งงานบริการ — `service_provinces` (77 จังหวัด), `service_ports` (48 ท่า, seed จาก `tbl_port`), `service_products` (35 รายการ, seed จาก `tbl_product`) และ `sku_serials` (unique `(sku_id, serial_number)` + CHECK status) | `m20240109_000001_service_master_data.rs` |
+| 3 | migration: `gr_line_item.serial_numbers jsonb` — SN ที่รับเข้าคลังต่อบรรทัดใบรับ | `m20240110_000001_gr_line_serials.rs` |
+| 4 | migration: `inventory_transactions.location_type/location_id/write_off_reason` + `sku_serials.expires_at` + สถานะ `expired` + partial index ของ SN ใกล้หมดอายุ | `m20240111_000001_inventory_location_writeoff.rs` |
+| 5 | guard สิทธิ์: path master data ทั้งหมด (`/companies`, `/contacts`, `/provinces`, `/ports`, `/products`, `/serials`) อยู่ใต้ module `job_order` + unit test | `src/auth.rs` |
+| 6 | `purchase::create_gr` รับ `serial_numbers[]` ต่อบรรทัด: ตรวจจำนวน = `received_quantity`, SN ซ้ำในใบเดียว, SN ต้องว่าง (`in_stock`/`returned`) แล้ว upsert ลง `sku_serials` สถานะ `in_stock` ผูกคลังของใบรับ | `purchase/application/{commands,dto,service}.rs`, `purchase/domain/entity.rs`, `purchase/infrastructure/db/{entity,mod}.rs` |
+| 7 | `POST /api/v1/inventory/write-off` — reason `expired`/`damaged`/`scrap`/`lost` → ledger `WriteOff` + location `EXPIRED`/`SCRAP` ใช้กลไก `adjust()` เดิม (idempotent, ยอดติดลบไม่ได้) | `inventory/application/stock_service.rs`, `inventory/presentation/rest/stock_handler.rs` |
+| 8 | API งานบริการ: `GET/POST /api/v1/groups/:id/companies`, `GET/PUT /api/v1/companies/:id`, `GET/POST/PUT/DELETE /api/v1/{provinces,ports,products}`, `/api/v1/serials` (+ `assign` / `return` / `write-off`), `GET /api/v1/contacts` (สรุปผู้ติดต่อ + บริบท เรือ/บริษัท/กลุ่ม) | `service_job/presentation/rest/handler.rs`, `service_job/infrastructure/db/mod.rs`, `service_job/application/dto.rs` |
+| 9 | **แก้ seed ที่พัง**: `vessels.company_id` เป็น NOT NULL แต่ `seed_demo.sql` ไม่มีบริษัทเลย → DB ใหม่รัน seed ไม่ผ่าน เพิ่ม `service_companies` 2 บริษัท + `company_id` ของเรือ 2 ลำ และ SN ตัวอย่าง 3 สถานะ (วางหลัง `service_jobs` เพราะมี FK `job_id`) | `scripts/seed_demo.sql` |
+| 10 | UI: หน้า `/service-config` 5 แท็บ (จังหวัด/ท่าเรือ/ผลิตภัณฑ์/SN/ผู้ติดต่อ), `WriteOffDrawer` ในคลัง, `MasterDataEditModal`, Working Tree + ฟอร์มสร้างเรือรองรับชั้นบริษัท | `central-api-frontend/src/components/ServiceConfig/*`, `Inventory/drawers/WriteOffDrawer.tsx`, `ServiceJob/MasterDataEditModal.tsx`, `api/serviceConfigService.ts` |
+| 11 | openapi: +475 บรรทัด (path ของ companies/provinces/ports/products/serials/write-off + schema `SkuSerial`, `PortInput`, `ProductInput`, …) | `openapi.yaml` |
+
+**ผลตรวจรอบที่ 21** — ⚠️ sandbox นี้ **ไม่มี docker และไม่มี postgres server** จึงตรวจได้แค่ระดับ compile/type
+```bash
+cargo check --workspace --all-targets   # 0 error
+cargo test --workspace                  # 108 passed
+cd central-api-frontend && npx tsc -b   # 0 error
+# ตรวจ seed แบบ static: 65 แถว / 22 ตาราง — จำนวนคอลัมน์ตรงทุกแถว + ลำดับ FK ถูก
+#   (service_groups → service_companies → vessels → projects → service_jobs → sku_serials)
+```
+**ยังไม่ได้รันจริงในรอบนี้** (ต้องทำบนเครื่องที่มี Docker): `Migrator::up` บน DB เปล่า, `seed_demo.sql`,
+`smoke_service_job.sh` (20 ขั้น), `smoke_inventory.sh`, `smoke_hrm.sh`
+
+**ค้าง / รู้ตัวว่ายังไม่เรียบร้อย**
+1. smoke ยังไม่ครอบ 2 path ใหม่: `POST /api/v1/inventory/write-off` และ `serial_numbers` ตอนรับของ (GR)
+2. ลบ master data ยังเป็น `DELETE FROM` เปล่า ไม่มี guard → `service_products.code` ที่ `service_job_products` อ้างอยู่จะค้าง (ตารางนั้นไม่มี FK) และ `vessels.company_id` เป็น `ON DELETE CASCADE`
+3. สิทธิ์: `/api/v1/serials` + `write-off` อยู่ใต้ module `job_order` ทั้งที่แก้ข้อมูลคลัง (inventory user ทำไม่ได้ · และมี write-off 2 ทางคนละ module)
+4. `service_products` กับ `skus` ยังไม่ผูกกัน → ต้นทุนวัสดุยัง roll-up เป็นราย product ไม่ได้
+5. หน้าจอใหม่ (`/service-config`, `WriteOffDrawer`) ยังไม่ได้คลิกทดสอบบนเบราว์เซอร์จริง

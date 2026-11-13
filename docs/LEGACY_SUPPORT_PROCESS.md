@@ -534,3 +534,62 @@ sku-costs / vessel equipment / notifications)
 
 **ยังไม่ได้:** ทดสอบคลิกจริงบนเบราว์เซอร์ (sandbox ไม่มี Chromium — ขาด `libglib-2.0`)
 และยังไม่มี print/PDF (F4)
+
+---
+
+# 14. รอบที่ 21 — ชั้น Company + master data + ทะเบียน SN (Y)
+
+## 14.1 ลำดับชั้นใหม่: Group → **Company** → Vessel → Project → Job
+
+ของเดิม `tbl_group` เป็นเจ้าของเรือตรง ๆ ทำให้ใบกำกับ/ใบเสนอราคาออกในนาม Group
+ทั้งที่ลูกค้าจริงเป็นนิติบุคคลย่อย — รอบนี้แทรกชั้น **Company** ลงไป:
+
+```
+service_groups ──1:N──► service_companies ──1:N──► vessels ──1:N──► projects ──1:N──► service_jobs
+```
+
+- `vessels.company_id` เป็น **NOT NULL** — migration backfill อัตโนมัติ: ทุก Group ได้บริษัทเริ่มต้น 1 บริษัท
+  (คัดลอก `code`/`name`/`tax_id`/`address`/`tel`/`email` ของ Group มา) แล้วย้ายเรือเดิมเข้า บริษัทนั้น
+- API: `GET/POST /api/v1/groups/:id/companies`, `GET/PUT /api/v1/companies/:id`, `GET/POST /api/v1/companies/:id/vessels`
+- หน้า Working Tree เพิ่มระดับบริษัท (สร้าง/แก้/ย้ายเรือเข้า company)
+
+## 14.2 Service master data (`/service-config` + API)
+
+ของเดิม hard-code ในฟอร์ม / พิมพ์เอง — ตอนนี้เป็นตารางจริง แก้ได้จากหน้า Config
+
+| ตาราง | seed | API |
+|---|---|---|
+| `service_provinces` | 77 จังหวัด (region) | `GET/POST /api/v1/provinces`, `PUT/DELETE /:id` |
+| `service_ports` | 48 ท่า จาก `tbl_port` | `GET/POST /api/v1/ports`, `PUT/DELETE /:id` |
+| `service_products` | 35 รายการ จาก `tbl_product` | `GET/POST /api/v1/products`, `PUT/DELETE /:code` |
+| `sku_serials` | — (seed ตัวอย่าง 3 แถวใน `seed_demo.sql`) | `GET/POST /api/v1/serials`, `PUT/DELETE /:id`, `POST /:id/assign`, `/:id/return`, `/:id/write-off` |
+
+## 14.3 ทะเบียน Serial Number (`sku_serials`) — กติกา
+
+```
+1 (sku, serial) = 1 แถว · UNIQUE (sku_id, serial_number)
+status: in_stock → issued → installed → returned   (หรือ damaged / expired)
+
+in_stock  : อยู่ในคลัง (warehouse_id)          ← เกิดตอนรับของ (GR)
+issued    : เบิกออกจากคลังไปกับใบงาน            ← ผูก job_id
+installed : ติดตั้งบนเรือจริง                   ← ผูก vessel_id + installed_at
+returned  : คืนเข้าคลัง
+damaged / expired : ตัดจำหน่าย (write-off)
+```
+
+- **จุดที่ SN เข้าระบบ** = ตอนรับของ: `POST /api/v1/purchase/receipts` ส่ง `line_items[].serial_numbers[]`
+  → service ตรวจจำนวน/ความซ้ำ/สถานะว่าง แล้ว upsert `sku_serials` (`in_stock`, คลังของใบรับ)
+- **ตัดจำหน่ายของในคลัง**: `POST /api/v1/inventory/write-off`
+  `{sku_id, warehouse_id, quantity, reason: expired|damaged|scrap|lost, notes?}`
+  → ledger `WriteOff` + `location_type = EXPIRED|SCRAP` (ใช้กลไก `adjust()` เดิม → idempotent, ยอดติดลบไม่ได้)
+
+## 14.4 ยังค้างของรอบนี้
+
+| # | เรื่อง | สถานะ |
+|---|---|---|
+| 1 | smoke ครอบ `write-off` และ `serial_numbers` ตอน GR | ❌ ยังไม่มีขั้นทดสอบ |
+| 2 | ลบ master data ที่ถูกอ้างอยู่ (product/port/province/company) | ❌ ยัง `DELETE FROM` ตรง ๆ ไม่มี guard · `vessels.company_id` เป็น `ON DELETE CASCADE` |
+| 3 | สิทธิ์ของ `/serials` + `write-off` (อยู่ใต้ `job_order` ทั้งที่แก้ข้อมูลคลัง) | ⚠️ ต้องเคาะว่าจะย้ายไป `inventory` หรือให้ `job_order` เรียกผ่าน |
+| 4 | ผูก `service_products` ↔ `skus` (เพื่อ roll-up ต้นทุนราย product) | ❌ ยังไม่ผูก — product เป็น code อิสระ |
+| 5 | พิมพ์เอกสาร / PDF (§13.1 ข้อ 2) และ migrate ข้อมูลเก่า (§13.1 ข้อ 7) | ❌ ยังไม่ทำ |
+| 6 | คลิกทดสอบ UI จริงบนเบราว์เซอร์ | ❌ sandbox ไม่มี Chromium |
