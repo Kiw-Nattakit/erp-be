@@ -272,7 +272,12 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
     if path.starts_with("/api/v1/skus") {
         return Some("sku");
     }
-    if path.starts_with("/api/v1/inventory") || path.starts_with("/api/v1/transfers") {
+    if path.starts_with("/api/v1/inventory")
+        || path.starts_with("/api/v1/transfers")
+        // ทะเบียน SN เป็นข้อมูลของคลัง (สต็อก/เบิก/ติดตั้ง/ตัดจำหน่าย) — Job Order
+        // เรียกใช้ผ่าน service ภายในเท่านั้น ไม่ได้ถือสิทธิ์แทนคลัง
+        || path.starts_with("/api/v1/serials")
+    {
         return Some("inventory");
     }
     // legacy CRUD ของ inventory (mounted ที่ /api/modules/inventory) — ต้อง
@@ -293,7 +298,6 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
         || path.starts_with("/api/v1/provinces")
         || path.starts_with("/api/v1/ports")
         || path.starts_with("/api/v1/products")
-        || path.starts_with("/api/v1/serials")
     {
         return Some("job_order");
     }
@@ -485,8 +489,23 @@ mod tests {
         assert_eq!(module_for_path("/api/v1/ports"), Some("job_order"));
         assert_eq!(module_for_path("/api/v1/provinces"), Some("job_order"));
         assert_eq!(module_for_path("/api/v1/products"), Some("job_order"));
-        assert_eq!(module_for_path("/api/v1/serials"), Some("job_order"));
         assert_eq!(module_for_path("/api/v1/contacts"), Some("job_order"));
+    }
+
+    #[test]
+    fn test_serial_registry_belongs_to_inventory() {
+        // registry ของ SN เป็นของคลัง — job_order เรียกผ่าน service ภายใน
+        assert_eq!(module_for_path("/api/v1/serials"), Some("inventory"));
+        assert_eq!(module_for_path("/api/v1/serials/123"), Some("inventory"));
+        assert_eq!(
+            module_for_path("/api/v1/serials/123/write-off"),
+            Some("inventory")
+        );
+        assert_eq!(
+            module_for_path("/api/v1/inventory/write-off"),
+            Some("inventory")
+        );
+        assert_ne!(module_for_path("/api/v1/serials"), Some("job_order"));
     }
 
     #[test]
