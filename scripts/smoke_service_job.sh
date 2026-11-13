@@ -65,16 +65,19 @@ expect 200 GET /api/v1/report-templates
 echo "  templates: $(jf '[.[].key] | join(", ")')"
 [[ "$(jf 'length')" -ge 5 ]] || { echo "  ✗ ต้องมีอย่างน้อย 5 template"; exit 1; }
 
-say "4/19 Working Tree: group → vessel → project"
+say "4/19 Working Tree: group → company → vessel → project"
 expect 201 POST /api/v1/groups "{\"code\":\"SMK$STAMP\",\"name\":\"Smoke Fleet $STAMP\",\"kind\":\"fleet\"}"
 GROUP="$(jf .id)"
-expect 201 POST "/api/v1/groups/$GROUP/vessels" \
+expect 201 POST "/api/v1/groups/$GROUP/companies" \
+  "{\"code\":\"SMKC$STAMP\",\"name\":\"Smoke Marine $STAMP\",\"tel\":\"02-000-0000\"}"
+COMPANY="$(jf .id)"
+expect 201 POST "/api/v1/companies/$COMPANY/vessels" \
   "{\"code\":\"SMKV$STAMP\",\"name\":\"SMOKE VESSEL $STAMP\",\"survey_required\":true}"
 VESSEL="$(jf .id)"
 expect 201 POST "/api/v1/vessels/$VESSEL/projects" \
   "{\"code\":\"SET-$STAMP-1\",\"agreement_start\":\"2025-01-01\",\"agreement_end\":\"2027-12-31\"}"
 PROJECT="$(jf .id)"
-echo "  group=$GROUP vessel=$VESSEL project=$PROJECT"
+echo "  group=$GROUP company=$COMPANY vessel=$VESSEL project=$PROJECT"
 
 say "5/19 ผู้ติดต่อบนเรือ (ของเดิม con_name/tel/email 69/69 ใบ)"
 expect 201 POST "/api/v1/vessels/$VESSEL/contacts" \
@@ -287,5 +290,32 @@ TOKEN="$ADMIN_TOKEN"
 expect 200 GET "/api/v1/job-orders/notifications"
 echo "  admin (ผู้ทำรายการ) unread=$(jf .unread) — ต้องเป็น 0"
 [[ "$(jf .unread)" == "0" ]] || { echo "  ✗ แจ้งเตือนต้องไม่ไปถึงผู้ทำรายการคนอื่น"; exit 1; }
+
+say "20/20 master data: จังหวัด/ท่าเรือ/ผลิตภัณฑ์/SN (Config)"
+expect 201 POST /api/v1/provinces \
+  "{\"code\":\"TS$STAMP\",\"name\":\"Smoke Province $STAMP\",\"region\":\"Test\"}"
+PROVINCE="$(jf .id)"
+expect 201 POST /api/v1/ports \
+  "{\"code\":\"TP$STAMP\",\"name\":\"Smoke Port $STAMP\",\"province\":\"Songkhla\"}"
+PORT="$(jf .id)"
+expect 201 POST /api/v1/products \
+  "{\"code\":\"SMOKE-$STAMP\",\"name\":\"Smoke Product $STAMP\"}"
+PRODUCT="SMOKE-$STAMP"
+expect 200 GET /api/v1/ports
+expect 200 GET /api/v1/products
+expect 200 GET /api/v1/contacts
+expect 200 GET "/api/v1/skus?page=1&page_size=1"
+SKU="$(jf '.data[0].id')"
+expect 201 POST /api/v1/serials \
+  "{\"sku_id\":\"$SKU\",\"serial_number\":\"SN-$STAMP\"}"
+SERIAL="$(jf .id)"
+echo "  serial status=$(jf .status) sku=$(jf .sku_code)"
+[[ "$(jf .status)" == "in_stock" ]] || { echo "  ✗ SN ใหม่ต้องเริ่มที่ in_stock"; exit 1; }
+expect 200 POST "/api/v1/serials/$SERIAL/return" '{}'
+expect 204 DELETE "/api/v1/serials/$SERIAL"
+expect 204 DELETE "/api/v1/ports/$PORT"
+expect 204 DELETE "/api/v1/provinces/$PROVINCE"
+expect 204 DELETE "/api/v1/products/$PRODUCT"
+echo "  master data CRUD ok"
 
 say "ALL SERVICE JOB SMOKE CHECKS PASSED"

@@ -132,6 +132,16 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
         )
         // master data
         .route("/groups", get(list_groups).post(create_group))
+        .route("/groups/:id", get(get_group).put(update_group))
+        .route(
+            "/groups/:id/companies",
+            get(list_companies).post(create_company),
+        )
+        .route("/companies/:id", get(get_company).put(update_company))
+        .route(
+            "/companies/:id/vessels",
+            get(list_company_vessels).post(create_company_vessel),
+        )
         .route("/groups/:id/vessels", get(list_vessels).post(create_vessel))
         .route("/vessels/:id", get(get_vessel).put(update_vessel))
         .route(
@@ -148,7 +158,31 @@ pub fn create_router(service: Arc<ServiceJobService>) -> Router {
             "/vessels/:id/contacts",
             get(list_contacts).post(create_contact),
         )
-        .route("/vessels/:id/contacts/:contact_id", delete(delete_contact))
+        .route(
+            "/vessels/:id/contacts/:contact_id",
+            put(update_contact).delete(delete_contact),
+        )
+        // ===== master data (Config: ข้อมูลที่ใช้ซ้ำหลายรอบ) =====
+        .route("/provinces", get(list_provinces).post(create_province))
+        .route(
+            "/provinces/:id",
+            put(update_province).delete(delete_province),
+        )
+        .route("/ports", get(list_ports).post(create_port))
+        .route("/ports/:id", put(update_port).delete(delete_port))
+        .route("/products", get(list_products).post(create_product))
+        .route(
+            "/products/:code",
+            put(update_product).delete(delete_product),
+        )
+        .route("/serials", get(list_serials).post(create_serial))
+        .route("/serials/:id", put(update_serial).delete(delete_serial))
+        .route("/serials/:id/assign", post(assign_serial))
+        .route("/serials/:id/return", post(return_serial))
+        .route("/serials/:id/write-off", post(write_off_serial))
+        // ยอดคงเหลือบนเรือ (Location = VESSEL) สำหรับหน้าวัสดุของใบงาน
+        .route("/vessels/:id/on-vessel", get(vessel_on_vessel_stock))
+        .route("/contacts", get(list_contact_summaries))
         // ทะเบียนอุปกรณ์บนเรือ (แทน old_equipment)
         .route(
             "/vessels/:id/equipment",
@@ -192,7 +226,80 @@ async fn create_group(
     ))
 }
 
+// ================================================================ companies
+
+async fn get_group(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.get_group(id).await?))
+}
+
+async fn update_group(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<UpdateGroupCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_group(id, cmd).await?))
+}
+
+async fn list_companies(
+    State(state): State<AppState>,
+    Path(group_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_companies(group_id).await?))
+}
+
+async fn create_company(
+    State(state): State<AppState>,
+    Path(group_id): Path<Uuid>,
+    Json(cmd): Json<CreateCompanyCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.create_company(group_id, cmd).await?),
+    ))
+}
+
+async fn get_company(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.get_company(id).await?))
+}
+
+async fn update_company(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<UpdateCompanyCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_company(id, cmd).await?))
+}
+
 // =================================================================== vessels
+
+async fn list_company_vessels(
+    State(state): State<AppState>,
+    Path(company_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_company_vessels(company_id).await?))
+}
+
+async fn create_company_vessel(
+    State(state): State<AppState>,
+    Path(company_id): Path<Uuid>,
+    Json(cmd): Json<CreateVesselCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .service
+                .create_vessel_in_company(company_id, cmd)
+                .await?,
+        ),
+    ))
+}
 
 async fn list_vessels(
     State(state): State<AppState>,
@@ -890,4 +997,228 @@ async fn cancel_suspension(
         .cancel_suspension(vessel_id, suspension_id, &actor.username)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ============================================================ master data
+
+async fn list_provinces(
+    State(state): State<AppState>,
+    Query(query): Query<MasterQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_provinces(query).await?))
+}
+
+async fn create_province(
+    State(state): State<AppState>,
+    Json(cmd): Json<CreateProvinceCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.create_province(cmd).await?),
+    ))
+}
+
+async fn update_province(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<UpdateProvinceCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_province(id, cmd).await?))
+}
+
+async fn delete_province(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    state.service.delete_province(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_ports(
+    State(state): State<AppState>,
+    Query(query): Query<MasterQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_ports(query).await?))
+}
+
+async fn create_port(
+    State(state): State<AppState>,
+    Json(cmd): Json<CreatePortCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.create_port(cmd).await?),
+    ))
+}
+
+async fn update_port(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<UpdatePortCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_port(id, cmd).await?))
+}
+
+async fn delete_port(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    state.service.delete_port(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_products(
+    State(state): State<AppState>,
+    Query(query): Query<MasterQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_products(query).await?))
+}
+
+async fn create_product(
+    State(state): State<AppState>,
+    Json(cmd): Json<CreateProductCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.create_product(cmd).await?),
+    ))
+}
+
+async fn update_product(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(cmd): Json<UpdateProductCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_product(&code, cmd).await?))
+}
+
+async fn delete_product(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    state.service.delete_product(&code).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_serials(
+    State(state): State<AppState>,
+    Query(query): Query<SerialQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_serials(query).await?))
+}
+
+async fn create_serial(
+    State(state): State<AppState>,
+    Json(cmd): Json<CreateSerialCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(state.service.create_serial(cmd).await?),
+    ))
+}
+
+async fn update_serial(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<UpdateSerialCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_serial(id, cmd).await?))
+}
+
+async fn delete_serial(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    state.service.delete_serial(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn assign_serial(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<AssignSerialCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.assign_serial(id, cmd).await?))
+}
+
+async fn return_serial(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(cmd): Json<ReturnSerialCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.return_serial(id, cmd).await?))
+}
+
+async fn write_off_serial(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Extension(actor): Extension<RequestUser>,
+    Json(cmd): Json<WriteOffSerialCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(
+        state
+            .service
+            .write_off_serial(id, cmd, &actor.username)
+            .await?,
+    ))
+}
+
+async fn vessel_on_vessel_stock(
+    State(state): State<AppState>,
+    Path(vessel_id): Path<Uuid>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.on_vessel_stock(vessel_id).await?))
+}
+
+async fn list_contact_summaries(
+    State(state): State<AppState>,
+    Query(query): Query<ContactQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.list_contact_summaries(query).await?))
+}
+
+async fn update_contact(
+    State(state): State<AppState>,
+    Path((_vessel_id, contact_id)): Path<(Uuid, Uuid)>,
+    Json(cmd): Json<UpdateContactCommand>,
+) -> Result<impl IntoResponse, AppError> {
+    Ok(Json(state.service.update_contact(contact_id, cmd).await?))
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    fn test_router() -> Router {
+        let repo = crate::infrastructure::PostgresServiceJobRepository::new(
+            sea_orm::DatabaseConnection::Disconnected,
+        );
+        create_router(Arc::new(ServiceJobService::new(Arc::new(repo))))
+    }
+
+    /// ยืนยันว่า master data (Config) ถูก mount จริง — 404 ที่เจอต้องมาจาก
+    /// backend ที่ยังไม่ rebuild ไม่ใช่ path ผิด
+    #[tokio::test]
+    async fn master_data_routes_are_mounted() {
+        let paths = ["/provinces", "/ports", "/products", "/serials", "/contacts"];
+        for path in paths {
+            let response = test_router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_ne!(
+                response.status(),
+                StatusCode::NOT_FOUND,
+                "{path} ต้องถูก mount (404 = route หาย)"
+            );
+        }
+    }
 }

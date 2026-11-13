@@ -441,6 +441,8 @@ pub struct GRLineItem {
     pub received_quantity: Quantity,
     pub unit: String,
     pub condition_notes: Option<String>,
+    /// SN ที่รับเข้าคลังในบรรทัดนี้ (ว่างได้ถ้าสินค้าไม่ใช้ SN)
+    pub serial_numbers: Vec<String>,
 }
 
 impl GRLineItem {
@@ -449,6 +451,7 @@ impl GRLineItem {
         received_quantity: Quantity,
         unit: String,
         condition_notes: Option<String>,
+        serial_numbers: Vec<String>,
     ) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -456,6 +459,7 @@ impl GRLineItem {
             received_quantity,
             unit,
             condition_notes,
+            serial_numbers,
         }
     }
 }

@@ -69,6 +69,11 @@ pub struct InventoryTransactionDto {
     pub reference_id: Option<Uuid>,
     pub reference_number: Option<String>,
     pub notes: Option<String>,
+    /// ปลายทางของ movement (WAREHOUSE/VESSEL/SCRAP/EXPIRED)
+    pub location_type: Option<String>,
+    pub location_id: Option<Uuid>,
+    /// expired | damaged | scrap | lost
+    pub write_off_reason: Option<String>,
     pub created_by: String,
     pub created_at: NaiveDateTime,
 }
@@ -119,6 +124,9 @@ pub struct IssueBatchRequest {
     pub reference_id: Option<Uuid>,
     pub reference_number: Option<String>,
     pub notes: Option<String>,
+    /// ปลายทางที่ของถูกส่งไป (เช่น VESSEL + vessel_id)
+    pub location_type: Option<String>,
+    pub location_id: Option<Uuid>,
 }
 
 /// `POST /api/v1/inventory/return-batch` — คืนของเข้าเดิม (เช่น อะไหล่ที่เบิกเกิน)
@@ -388,6 +396,9 @@ pub async fn list_transactions(
             reference_id: tx.reference_id,
             reference_number: tx.reference_number,
             notes: tx.notes,
+            location_type: tx.location_type,
+            location_id: tx.location_id,
+            write_off_reason: tx.write_off_reason,
             created_by: tx.created_by,
             created_at: tx.created_at,
         })
@@ -409,6 +420,25 @@ pub struct StockReference {
     pub reference_number: Option<String>,
     pub transaction_type: String,
     pub transaction_prefix: String,
+    /// ปลายทางของ movement (WAREHOUSE/VESSEL/SCRAP/EXPIRED)
+    pub location_type: Option<String>,
+    pub location_id: Option<Uuid>,
+    /// expired | damaged | scrap | lost
+    pub write_off_reason: Option<String>,
+}
+
+impl StockReference {
+    /// กำหนด location ปลายทาง (เช่น เรือที่ของถูกส่งไป)
+    pub fn at_location(mut self, location_type: &str, location_id: Option<Uuid>) -> Self {
+        self.location_type = Some(location_type.to_string());
+        self.location_id = location_id;
+        self
+    }
+
+    pub fn with_write_off_reason(mut self, reason: &str) -> Self {
+        self.write_off_reason = Some(reason.to_string());
+        self
+    }
 }
 
 impl StockReference {
@@ -424,6 +454,9 @@ impl StockReference {
             reference_number,
             transaction_type: "Issue".to_string(),
             transaction_prefix: "ISS".to_string(),
+            location_type: None,
+            location_id: None,
+            write_off_reason: None,
         }
     }
 
@@ -435,6 +468,9 @@ impl StockReference {
             reference_number: Some(gr_number.to_string()),
             transaction_type: "GoodsReceipt".to_string(),
             transaction_prefix: "GR".to_string(),
+            location_type: None,
+            location_id: None,
+            write_off_reason: None,
         }
     }
 }
@@ -526,8 +562,16 @@ pub async fn adjust(
         }
     };
 
-    let (reference_type, reference_id, reference_number, transaction_type, prefix) = match reference
-    {
+    let (
+        reference_type,
+        reference_id,
+        reference_number,
+        transaction_type,
+        prefix,
+        location_type,
+        location_id,
+        write_off_reason,
+    ) = match reference {
         Some(reference) => (
             reference.reference_type,
             reference.reference_id,
@@ -536,6 +580,9 @@ pub async fn adjust(
                 .or_else(|| Some(request.reason.clone())),
             reference.transaction_type,
             reference.transaction_prefix,
+            reference.location_type,
+            reference.location_id,
+            reference.write_off_reason,
         ),
         None => (
             "MANUAL_ADJUSTMENT".to_string(),
@@ -543,6 +590,9 @@ pub async fn adjust(
             Some(request.reason.clone()),
             "Adjustment".to_string(),
             "ADJ".to_string(),
+            Some("WAREHOUSE".to_string()),
+            Some(request.warehouse_id),
+            None,
         ),
     };
 
@@ -559,6 +609,9 @@ pub async fn adjust(
         reference_id: Set(reference_id),
         reference_number: Set(reference_number),
         notes: Set(request.notes.clone()),
+        location_type: Set(location_type),
+        location_id: Set(location_id),
+        write_off_reason: Set(write_off_reason),
         created_by: Set(created_by),
         idempotency_key: Set(idempotency_key),
         ..Default::default()
@@ -651,13 +704,17 @@ pub async fn issue_batch(
     // ล็อก/ตรวจตามลำดับ sku_id เสมอ เพื่อกัน deadlock กับ request อื่น
     wanted.sort_by_key(|(sku_id, _)| *sku_id);
 
-    let reference = StockReference::issue(
+    let mut reference = StockReference::issue(
         request
             .reference_type
             .unwrap_or_else(|| "ISSUE".to_string()),
         request.reference_id,
         request.reference_number,
     );
+    if request.location_type.is_some() || request.location_id.is_some() {
+        reference.location_type = request.location_type.clone();
+        reference.location_id = request.location_id;
+    }
 
     let txn = db.begin().await?;
 
@@ -752,6 +809,8 @@ pub async fn issue_batch(
                 .notes
                 .clone()
                 .or_else(|| Some(request.reason.clone()))),
+            location_type: Set(reference.location_type.clone()),
+            location_id: Set(reference.location_id),
             created_by: Set(created_by.clone()),
             idempotency_key: Set(idempotency_key.clone()),
             ..Default::default()
@@ -892,6 +951,8 @@ pub async fn return_batch(
                 .notes
                 .clone()
                 .or_else(|| Some(request.reason.clone()))),
+            location_type: Set(Some("WAREHOUSE".to_string())),
+            location_id: Set(Some(request.warehouse_id)),
             created_by: Set(created_by.clone()),
             idempotency_key: Set(idempotency_key.clone()),
             ..Default::default()
@@ -933,6 +994,9 @@ pub async fn list_issues_by_reference(
             reference_id: tx.reference_id,
             reference_number: tx.reference_number,
             notes: tx.notes,
+            location_type: tx.location_type,
+            location_id: tx.location_id,
+            write_off_reason: tx.write_off_reason,
             created_by: tx.created_by,
             created_at: tx.created_at,
         })
@@ -1118,4 +1182,120 @@ pub async fn transfer(
 
     txn.commit().await?;
     Ok(results)
+}
+
+// ============================================================================
+// Write-off (ของหมดอายุ/ของเสีย) + On-vessel stock (Location = เรือ)
+// ============================================================================
+
+/// `POST /api/v1/inventory/write-off` — ตัดจำหน่ายของออกจากคลัง
+#[derive(Debug, Clone, Deserialize)]
+pub struct WriteOffRequest {
+    pub sku_id: Uuid,
+    pub warehouse_id: Uuid,
+    /// จำนวนที่ตัดจำหน่าย (ค่าบวก)
+    pub quantity: f64,
+    /// expired | damaged | scrap | lost
+    pub reason: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OnVesselRow {
+    pub sku_id: Uuid,
+    pub sku_code: String,
+    pub sku_name: String,
+    pub unit: String,
+    pub quantity: f64,
+}
+
+/// ตัดของออกจากคลังเป็นของหมดอายุ/ของเสีย (ledger บันทึก reason + location)
+pub async fn write_off(
+    db: &DatabaseConnection,
+    request: WriteOffRequest,
+    idempotency_key: Option<String>,
+    created_by: String,
+) -> Result<InventoryBalanceDto, StockError> {
+    if !request.quantity.is_finite() || request.quantity <= 0.0 {
+        return Err(StockError::Validation(
+            "Write-off quantity must be greater than zero".to_string(),
+        ));
+    }
+    let reason = request.reason.trim().to_lowercase();
+    let (label, location_type) = match reason.as_str() {
+        "expired" => ("สินค้าหมดอายุ", "EXPIRED"),
+        "damaged" => ("สินค้าเสียหาย", "SCRAP"),
+        "scrap" => ("ตัดเป็นของเสีย", "SCRAP"),
+        "lost" => ("สูญหาย", "SCRAP"),
+        _ => {
+            return Err(StockError::Validation(
+                "reason ต้องเป็น expired | damaged | scrap | lost".to_string(),
+            ))
+        }
+    };
+
+    let reference = StockReference {
+        reference_type: "WRITE_OFF".to_string(),
+        reference_id: None,
+        reference_number: Some(format!("{label} ({reason})")),
+        transaction_type: "WriteOff".to_string(),
+        transaction_prefix: "WO".to_string(),
+        location_type: Some(location_type.to_string()),
+        location_id: None,
+        write_off_reason: Some(reason),
+    };
+
+    adjust(
+        db,
+        AdjustRequest {
+            sku_id: request.sku_id,
+            warehouse_id: request.warehouse_id,
+            quantity: -request.quantity,
+            reason: label.to_string(),
+            notes: request.notes,
+        },
+        idempotency_key,
+        created_by,
+        Some(reference),
+    )
+    .await
+}
+
+/// ยอดคงเหลือบนเรือ (Location = VESSEL) จาก ledger — Issue(–) + Return(+)
+pub async fn on_vessel_stock(
+    db: &DatabaseConnection,
+    vessel_id: Uuid,
+) -> Result<Vec<OnVesselRow>, StockError> {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+        SELECT t.sku_id::text AS sku_id, s.sku_code, s.name AS sku_name, s.unit,
+               SUM(-t.quantity)::float8 AS quantity
+        FROM inventory_transactions t
+        JOIN skus s ON s.id = t.sku_id
+        WHERE t.location_type = 'VESSEL'
+          AND t.location_id = CAST($1 AS uuid)
+        GROUP BY t.sku_id, s.sku_code, s.name, s.unit
+        HAVING SUM(-t.quantity) <> 0
+        ORDER BY s.sku_code
+        "#,
+        vec![vessel_id.into()],
+    );
+
+    let rows = db.query_all(stmt).await?;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        result.push(OnVesselRow {
+            sku_id: row
+                .try_get::<String>("", "sku_id")
+                .ok()
+                .and_then(|value| Uuid::parse_str(&value).ok())
+                .unwrap_or_default(),
+            sku_code: row.try_get("", "sku_code").unwrap_or_default(),
+            sku_name: row.try_get("", "sku_name").unwrap_or_default(),
+            unit: row.try_get("", "unit").unwrap_or_default(),
+            quantity: row.try_get("", "quantity").unwrap_or_default(),
+        });
+    }
+    Ok(result)
 }

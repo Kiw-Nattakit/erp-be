@@ -212,12 +212,23 @@ fn po_line_active(po_id: Uuid, item: &POLineItem) -> po_line_items::ActiveModel 
 // --- Goods Receipt -------------------------------------------------------
 
 fn gr_line_to_domain(model: gr_line_items::Model) -> GRLineItem {
+    let serial_numbers = model
+        .serial_numbers
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     GRLineItem {
         id: model.id,
         sku_id: model.sku_id,
         received_quantity: to_quantity(to_i64(model.received_quantity)),
         unit: model.unit,
         condition_notes: model.condition_notes,
+        serial_numbers,
     }
 }
 
@@ -260,6 +271,12 @@ fn gr_line_active(gr_id: Uuid, item: &GRLineItem) -> gr_line_items::ActiveModel 
         received_quantity: Set(dec(item.received_quantity.value())),
         unit: Set(item.unit.clone()),
         condition_notes: Set(item.condition_notes.clone()),
+        serial_numbers: Set(serde_json::Value::Array(
+            item.serial_numbers
+                .iter()
+                .map(|serial| serde_json::Value::String(serial.clone()))
+                .collect(),
+        )),
         created_at: Set(Utc::now().naive_utc()),
     }
 }

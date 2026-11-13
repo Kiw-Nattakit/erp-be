@@ -287,7 +287,13 @@ pub fn module_for_path(path: &str) -> Option<&'static str> {
     // Service Job Order v2 (Working Tree / Calendar / Process board)
     if path.starts_with("/api/v1/job-orders")
         || path.starts_with("/api/v1/groups")
+        || path.starts_with("/api/v1/companies")
         || path.starts_with("/api/v1/vessels")
+        || path.starts_with("/api/v1/contacts")
+        || path.starts_with("/api/v1/provinces")
+        || path.starts_with("/api/v1/ports")
+        || path.starts_with("/api/v1/products")
+        || path.starts_with("/api/v1/serials")
     {
         return Some("job_order");
     }
@@ -459,6 +465,28 @@ mod tests {
         assert!(!manager.is_admin());
         let admin = Claims::new("a", "admin", vec![], vec![], 24);
         assert!(admin.is_admin());
+    }
+
+    #[test]
+    fn test_service_job_master_paths_are_guarded() {
+        // Group / Company / Vessel ทั้งหมดอยู่ใต้ module job_order
+        assert_eq!(module_for_path("/api/v1/groups"), Some("job_order"));
+        assert_eq!(
+            module_for_path("/api/v1/groups/123/companies"),
+            Some("job_order")
+        );
+        assert_eq!(module_for_path("/api/v1/companies"), Some("job_order"));
+        assert_eq!(
+            module_for_path("/api/v1/companies/123/vessels"),
+            Some("job_order")
+        );
+        assert_eq!(module_for_path("/api/v1/vessels/123"), Some("job_order"));
+        // master data config
+        assert_eq!(module_for_path("/api/v1/ports"), Some("job_order"));
+        assert_eq!(module_for_path("/api/v1/provinces"), Some("job_order"));
+        assert_eq!(module_for_path("/api/v1/products"), Some("job_order"));
+        assert_eq!(module_for_path("/api/v1/serials"), Some("job_order"));
+        assert_eq!(module_for_path("/api/v1/contacts"), Some("job_order"));
     }
 
     #[test]

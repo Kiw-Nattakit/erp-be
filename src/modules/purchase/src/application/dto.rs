@@ -143,6 +143,7 @@ pub struct GRLineItemResponse {
     pub received_quantity: i64,
     pub unit: String,
     pub condition_notes: Option<String>,
+    pub serial_numbers: Vec<String>,
 }
 
 impl From<GRLineItem> for GRLineItemResponse {
@@ -153,6 +154,7 @@ impl From<GRLineItem> for GRLineItemResponse {
             received_quantity: item.received_quantity.value(),
             unit: item.unit,
             condition_notes: item.condition_notes,
+            serial_numbers: item.serial_numbers,
         }
     }
 }

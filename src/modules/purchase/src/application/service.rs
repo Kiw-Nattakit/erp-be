@@ -1,7 +1,8 @@
 //! Purchase Application Service
 
 use common::pagination::{Page, PageQuery};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
+use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -275,14 +276,45 @@ impl PurchaseService {
         for item in command.line_items {
             let qty = Quantity::new(item.received_quantity)
                 .map_err(|e| DomainError::Validation(e.to_string()))?;
+
+            // SN ต้องครบตามจำนวนที่รับ (ถ้าเป็นสินค้าที่ใช้ SN)
+            let mut serials: Vec<String> = item
+                .serial_numbers
+                .into_iter()
+                .map(|serial| serial.trim().to_string())
+                .filter(|serial| !serial.is_empty())
+                .collect();
+            if !serials.is_empty() && serials.len() as i64 != item.received_quantity {
+                return Err(DomainError::Validation(format!(
+                    "SKU {}: จำนวน SN ({}) ไม่ตรงกับจำนวนที่รับ ({})",
+                    item.sku_id,
+                    serials.len(),
+                    item.received_quantity
+                )));
+            }
+            let mut seen = HashSet::new();
+            for serial in &serials {
+                if !seen.insert(serial.clone()) {
+                    return Err(DomainError::Validation(format!(
+                        "SKU {}: SN {serial} ซ้ำในใบรับเดียว",
+                        item.sku_id
+                    )));
+                }
+            }
+            serials.shrink_to_fit();
+
             let line_item = GRLineItem::new(
                 item.sku_id,
                 qty,
                 item.unit.unwrap_or_else(|| "PCS".to_string()),
                 item.condition_notes,
+                serials,
             );
             gr.add_line_item(line_item);
         }
+
+        // เช็คก่อนบันทึก: SN ต้องว่าง (in_stock/returned) — กัน SN ถูกใช้ซ้ำ
+        self.ensure_serials_available(&gr).await?;
 
         self.repository
             .save_gr(&gr)
@@ -290,9 +322,78 @@ impl PurchaseService {
             .map_err(DomainError::from)?;
 
         self.post_receipt_to_stock(&gr).await?;
+        self.register_received_serials(&gr).await?;
         self.apply_receipt_to_po(&gr).await?;
 
         Ok(GoodsReceiptResponse::from(gr))
+    }
+
+    /// SN ที่ระบุในใบรับต้องว่าง (in_stock/returned) ก่อน — กัน SN ถูกใช้ซ้ำ
+    async fn ensure_serials_available(&self, gr: &GoodsReceipt) -> Result<(), DomainError> {
+        let Some(db) = self.db.as_ref() else {
+            return Ok(());
+        };
+        for item in &gr.line_items {
+            for serial in &item.serial_numbers {
+                let stmt = Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT status FROM sku_serials WHERE sku_id = $1 AND serial_number = $2",
+                    vec![item.sku_id.into(), serial.clone().into()],
+                );
+                let row = db.query_one(stmt).await.map_err(|error| {
+                    DomainError::Validation(format!("ตรวจสอบ SN {serial} ไม่สำเร็จ: {error}"))
+                })?;
+                if let Some(row) = row {
+                    let status: String = row.try_get("", "status").unwrap_or_default();
+                    if status != "in_stock" && status != "returned" {
+                        return Err(DomainError::Validation(format!(
+                            "SN {serial} ถูกใช้งานอยู่ (status={status})"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// ลงทะเบียน SN ที่รับเข้าคลัง → `sku_serials` (status = in_stock)
+    async fn register_received_serials(&self, gr: &GoodsReceipt) -> Result<(), DomainError> {
+        let Some(db) = self.db.as_ref() else {
+            return Ok(());
+        };
+        for item in &gr.line_items {
+            for serial in &item.serial_numbers {
+                let note = format!("รับเข้าจาก {} โดย {}", gr.gr_number, gr.received_by);
+                let stmt = Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    r#"
+                    INSERT INTO sku_serials (sku_id, serial_number, warehouse_id, status, note)
+                    VALUES ($1, $2, $3, 'in_stock', $4)
+                    ON CONFLICT (sku_id, serial_number) DO UPDATE SET
+                        warehouse_id = EXCLUDED.warehouse_id,
+                        status       = 'in_stock',
+                        returned_at  = NULL,
+                        updated_at   = now()
+                    WHERE sku_serials.status IN ('in_stock', 'returned')
+                    "#,
+                    vec![
+                        item.sku_id.into(),
+                        serial.clone().into(),
+                        gr.warehouse_id.into(),
+                        note.into(),
+                    ],
+                );
+                let result = db.execute(stmt).await.map_err(|error| {
+                    DomainError::Validation(format!("ลงทะเบียน SN {serial} ไม่สำเร็จ: {error}"))
+                })?;
+                if result.rows_affected() == 0 {
+                    return Err(DomainError::Validation(format!(
+                        "SN {serial} ไม่ว่าง (ถูกเบิกหรือติดตั้งอยู่)"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Push every received line into `inventory_levels` / `inventory_transactions`

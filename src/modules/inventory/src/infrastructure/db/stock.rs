@@ -60,6 +60,11 @@ pub mod transactions {
         pub related_transaction_id: Option<Uuid>,
         /// ราคาต่อหน่วยที่ snapshot ตอนเกิดรายการ (null = ยังไม่ตั้งราคา)
         pub unit_cost: Option<Decimal>,
+        /// ปลายทางของ movement: WAREHOUSE | VESSEL | SCRAP | EXPIRED
+        pub location_type: Option<String>,
+        pub location_id: Option<Uuid>,
+        /// expired | damaged | scrap | lost — เฉพาะรายการตัดจำหน่าย
+        pub write_off_reason: Option<String>,
     }
 
     impl ActiveModelBehavior for ActiveModel {}

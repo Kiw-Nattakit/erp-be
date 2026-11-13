@@ -172,10 +172,17 @@ INSERT INTO service_groups (id, code, name, kind, tax_id, address, tel, email) V
   ('99990000-0000-4000-8000-000000000002', 'UNIWISE', 'UNIWISE OFFSHORE', 'customer', '0105559000222', '12/3 ถ.ท่าเรือ สงขลา', '074-333-444', 'fleet@uniwise.co.th')
 ON CONFLICT (code) DO NOTHING;
 
+-- --- companies (Group → Company → Vessel) -----------------------------------
+-- `vessels.company_id` เป็น NOT NULL (migration m20240108) → ต้องมีบริษัทก่อนสร้างเรือ
+INSERT INTO service_companies (id, group_id, code, name, tax_id, address, tel, email, is_active) VALUES
+  ('99990000-0000-4000-8000-000000000101', '99990000-0000-4000-8000-000000000001', 'SC', 'SC SHIPPING CO., LTD.', '0105559000111', '88/1 ถ.สุขุมวิท ชลบุรี', '038-111-222', 'ops@scgroup.co.th', true),
+  ('99990000-0000-4000-8000-000000000102', '99990000-0000-4000-8000-000000000002', 'UNIWISE', 'UNIWISE OFFSHORE CO., LTD.', '0105559000222', '12/3 ถ.ท่าเรือ สงขลา', '074-333-444', 'fleet@uniwise.co.th', true)
+ON CONFLICT (id) DO NOTHING;
+
 -- --- vessels ----------------------------------------------------------------
-INSERT INTO vessels (id, group_id, code, name, ves_type, callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port, survey_required, voip_no) VALUES
-  ('99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000000001', 'SCNATA', 'SC NATA', 'Offshore Supply Ship', 'HSNT1', 'IMO 9401234', 'MMSI 567001234', '2012', 'Thailand', '2450', 'Laem Chabang', true, '02-107-1755'),
-  ('99990000-0000-4000-8000-000000001102', '99990000-0000-4000-8000-000000000002', 'SCGLORY', 'SC GLORY', 'Passenger Ship', 'HSGL2', 'IMO 9505678', 'MMSI 567005678', '2016', 'Thailand', '3100', 'Songkhla', false, '02-107-1820')
+INSERT INTO vessels (id, group_id, company_id, code, name, ves_type, callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port, survey_required, voip_no) VALUES
+  ('99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000000001', '99990000-0000-4000-8000-000000000101', 'SCNATA', 'SC NATA', 'Offshore Supply Ship', 'HSNT1', 'IMO 9401234', 'MMSI 567001234', '2012', 'Thailand', '2450', 'Laem Chabang', true, '02-107-1755'),
+  ('99990000-0000-4000-8000-000000001102', '99990000-0000-4000-8000-000000000002', '99990000-0000-4000-8000-000000000102', 'SCGLORY', 'SC GLORY', 'Passenger Ship', 'HSGL2', 'IMO 9505678', 'MMSI 567005678', '2016', 'Thailand', '3100', 'Songkhla', false, '02-107-1820')
 ON CONFLICT (id) DO NOTHING;
 
 -- --- contacts บนเรือ (ของเดิม con_name/tel/email) -----------------------------
@@ -266,6 +273,14 @@ INSERT INTO vessel_equipment
    NULL, '01-06-0001', 'TVRO Antenna 1.8m', 'ANT-SC-GLORY-01', 1, 'installed',
    '2024-01-15', NULL)
 ON CONFLICT (id) DO NOTHING;
+
+-- --- ทะเบียน SN ในคลัง (sku_serials) -----------------------------------------
+-- ต้องมาหลัง service_jobs เพราะมี FK job_id; ตัวอย่างครบ 3 สถานะที่หน้า Config ใช้
+INSERT INTO sku_serials (id, sku_id, serial_number, warehouse_id, vessel_id, job_id, status, installed_at, note) VALUES
+  ('99990000-0000-4000-8000-000000004101', '22222222-2222-4222-8222-222222222201', 'CAP-100-0001', '11111111-1111-4111-8111-111111111111', NULL, NULL, 'in_stock', NULL, 'รับเข้าคลังจาก GR ตัวอย่าง'),
+  ('99990000-0000-4000-8000-000000004102', '22222222-2222-4222-8222-222222222202', 'RES-10K-0001', '11111111-1111-4111-8111-111111111111', '99990000-0000-4000-8000-000000001101', '99990000-0000-4000-8000-000000003002', 'installed', '2024-08-22', 'ติดตั้งจากใบงาน 240079'),
+  ('99990000-0000-4000-8000-000000004103', '22222222-2222-4222-8222-222222222205', 'GLV-L-0001', '11111111-1111-4111-8111-111111111111', NULL, NULL, 'damaged', NULL, 'บรรจุภัณฑ์ฉีกขาด')
+ON CONFLICT (sku_id, serial_number) DO NOTHING;
 
 -- --- เอกสารอ้างอิง (ของเดิม tbl_service_docs) ---------------------------------
 INSERT INTO service_job_documents (id, job_id, kind, number) VALUES

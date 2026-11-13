@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use chrono::{Datelike, NaiveDate, Utc};
 use inventory::application::stock_service::{
-    self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError,
+    self, IssueBatchRequest, IssueItemRequest, ReturnBatchRequest, StockError, WriteOffRequest,
 };
 use uuid::Uuid;
 
@@ -47,23 +47,140 @@ impl ServiceJobService {
         Ok(self.repo.list_groups(q).await?)
     }
 
-    // ================================================================ vessels
-    pub async fn create_vessel(
+    pub async fn get_group(&self, id: Uuid) -> Result<GroupView, DomainError> {
+        self.repo
+            .get_group(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("group {id}")))
+    }
+
+    pub async fn update_group(
+        &self,
+        id: Uuid,
+        cmd: UpdateGroupCommand,
+    ) -> Result<GroupView, DomainError> {
+        if let Some(name) = &cmd.name {
+            if name.trim().is_empty() {
+                return Err(DomainError::Validation("name ห้ามว่าง".to_string()));
+            }
+        }
+        if let Some(kind) = &cmd.kind {
+            if kind != "customer" && kind != "fleet" {
+                return Err(DomainError::Validation(
+                    "kind ต้องเป็น customer หรือ fleet".to_string(),
+                ));
+            }
+        }
+        Ok(self.repo.update_group(id, &cmd).await?)
+    }
+
+    // ============================================================= companies
+    pub async fn create_company(
         &self,
         group_id: Uuid,
-        cmd: CreateVesselCommand,
-    ) -> Result<VesselView, DomainError> {
+        cmd: CreateCompanyCommand,
+    ) -> Result<CompanyView, DomainError> {
         if self.repo.get_group(group_id).await?.is_none() {
             return Err(DomainError::NotFound(format!("group {group_id}")));
         }
         if cmd.code.trim().is_empty() || cmd.name.trim().is_empty() {
             return Err(DomainError::Validation("code/name ห้ามว่าง".to_string()));
         }
-        Ok(self.repo.insert_vessel(group_id, &cmd).await?)
+        Ok(self.repo.insert_company(group_id, &cmd).await?)
+    }
+
+    pub async fn list_companies(&self, group_id: Uuid) -> Result<Vec<CompanyView>, DomainError> {
+        Ok(self.repo.list_companies(group_id).await?)
+    }
+
+    pub async fn get_company(&self, id: Uuid) -> Result<CompanyView, DomainError> {
+        self.repo
+            .get_company(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("company {id}")))
+    }
+
+    pub async fn update_company(
+        &self,
+        id: Uuid,
+        cmd: UpdateCompanyCommand,
+    ) -> Result<CompanyView, DomainError> {
+        if let Some(name) = &cmd.name {
+            if name.trim().is_empty() {
+                return Err(DomainError::Validation("name ห้ามว่าง".to_string()));
+            }
+        }
+        Ok(self.repo.update_company(id, &cmd).await?)
+    }
+
+    // ================================================================ vessels
+    /// สร้างเรือใต้ **บริษัท** (เส้นทางหลัก): `POST /companies/:id/vessels`
+    pub async fn create_vessel_in_company(
+        &self,
+        company_id: Uuid,
+        cmd: CreateVesselCommand,
+    ) -> Result<VesselView, DomainError> {
+        let company = self
+            .repo
+            .get_company(company_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("company {company_id}")))?;
+        if cmd.code.trim().is_empty() || cmd.name.trim().is_empty() {
+            return Err(DomainError::Validation("code/name ห้ามว่าง".to_string()));
+        }
+        Ok(self
+            .repo
+            .insert_vessel(company.group_id, company.id, &cmd)
+            .await?)
+    }
+
+    /// สร้างเรือใต้ **Group** (เส้นทางเดิม / ทางลัด): เลือกบริษัทแรกของ Group
+    /// ถ้า Group ยังไม่มีบริษัทเลย → สร้างบริษัทเริ่มต้นจากข้อมูล Group ให้ก่อน
+    pub async fn create_vessel(
+        &self,
+        group_id: Uuid,
+        cmd: CreateVesselCommand,
+    ) -> Result<VesselView, DomainError> {
+        let group = self
+            .repo
+            .get_group(group_id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("group {group_id}")))?;
+        if cmd.code.trim().is_empty() || cmd.name.trim().is_empty() {
+            return Err(DomainError::Validation("code/name ห้ามว่าง".to_string()));
+        }
+        let company_id = match self.repo.list_companies(group_id).await?.first() {
+            Some(company) => company.id,
+            None => {
+                let company = self
+                    .repo
+                    .insert_company(
+                        group_id,
+                        &CreateCompanyCommand {
+                            code: group.code.clone(),
+                            name: group.name.clone(),
+                            tax_id: group.tax_id.clone(),
+                            address: group.address.clone(),
+                            tel: group.tel.clone(),
+                            email: group.email.clone(),
+                        },
+                    )
+                    .await?;
+                company.id
+            }
+        };
+        Ok(self.repo.insert_vessel(group_id, company_id, &cmd).await?)
     }
 
     pub async fn list_vessels(&self, group_id: Uuid) -> Result<Vec<VesselView>, DomainError> {
         Ok(self.repo.list_vessels(group_id).await?)
+    }
+
+    pub async fn list_company_vessels(
+        &self,
+        company_id: Uuid,
+    ) -> Result<Vec<VesselView>, DomainError> {
+        Ok(self.repo.list_vessels_by_company(company_id).await?)
     }
 
     pub async fn get_vessel(&self, id: Uuid) -> Result<VesselView, DomainError> {
@@ -78,7 +195,271 @@ impl ServiceJobService {
         id: Uuid,
         cmd: UpdateVesselCommand,
     ) -> Result<VesselView, DomainError> {
+        if let Some(name) = &cmd.name {
+            if name.trim().is_empty() {
+                return Err(DomainError::Validation("name ห้ามว่าง".to_string()));
+            }
+        }
         Ok(self.repo.update_vessel(id, &cmd).await?)
+    }
+
+    // ============================================================ master data
+    // จังหวัด / ท่าเรือ / ผลิตภัณฑ์ / ผู้ติดต่อ / ทะเบียน SN
+
+    pub async fn list_provinces(
+        &self,
+        query: MasterQuery,
+    ) -> Result<Vec<ProvinceView>, DomainError> {
+        Ok(self.repo.list_provinces(&query).await?)
+    }
+
+    pub async fn create_province(
+        &self,
+        cmd: CreateProvinceCommand,
+    ) -> Result<ProvinceView, DomainError> {
+        require_text(&cmd.code, "code")?;
+        require_text(&cmd.name, "name")?;
+        Ok(self.repo.insert_province(&cmd).await?)
+    }
+
+    pub async fn update_province(
+        &self,
+        id: Uuid,
+        cmd: UpdateProvinceCommand,
+    ) -> Result<ProvinceView, DomainError> {
+        if let Some(name) = &cmd.name {
+            require_text(name, "name")?;
+        }
+        Ok(self.repo.update_province(id, &cmd).await?)
+    }
+
+    pub async fn delete_province(&self, id: Uuid) -> Result<(), DomainError> {
+        if !self.repo.delete_province(id).await? {
+            return Err(DomainError::NotFound(format!("province {id}")));
+        }
+        Ok(())
+    }
+
+    pub async fn list_ports(&self, query: MasterQuery) -> Result<Vec<PortView>, DomainError> {
+        Ok(self.repo.list_ports(&query).await?)
+    }
+
+    pub async fn create_port(&self, cmd: CreatePortCommand) -> Result<PortView, DomainError> {
+        require_text(&cmd.code, "code")?;
+        require_text(&cmd.name, "name")?;
+        Ok(self.repo.insert_port(&cmd).await?)
+    }
+
+    pub async fn update_port(
+        &self,
+        id: Uuid,
+        cmd: UpdatePortCommand,
+    ) -> Result<PortView, DomainError> {
+        if let Some(name) = &cmd.name {
+            require_text(name, "name")?;
+        }
+        Ok(self.repo.update_port(id, &cmd).await?)
+    }
+
+    pub async fn delete_port(&self, id: Uuid) -> Result<(), DomainError> {
+        if !self.repo.delete_port(id).await? {
+            return Err(DomainError::NotFound(format!("port {id}")));
+        }
+        Ok(())
+    }
+
+    pub async fn list_products(&self, query: MasterQuery) -> Result<Vec<ProductView>, DomainError> {
+        Ok(self.repo.list_products(&query).await?)
+    }
+
+    pub async fn create_product(
+        &self,
+        cmd: CreateProductCommand,
+    ) -> Result<ProductView, DomainError> {
+        require_text(&cmd.code, "code")?;
+        require_text(&cmd.name, "name")?;
+        if cmd.code.contains(' ') {
+            return Err(DomainError::Validation(
+                "product code ห้ามมีช่องว่าง (ใช้เป็น key ของใบงาน)".to_string(),
+            ));
+        }
+        Ok(self.repo.insert_product(&cmd).await?)
+    }
+
+    pub async fn update_product(
+        &self,
+        code: &str,
+        cmd: UpdateProductCommand,
+    ) -> Result<ProductView, DomainError> {
+        if let Some(name) = &cmd.name {
+            require_text(name, "name")?;
+        }
+        Ok(self.repo.update_product(code, &cmd).await?)
+    }
+
+    pub async fn delete_product(&self, code: &str) -> Result<(), DomainError> {
+        if !self.repo.delete_product(code).await? {
+            return Err(DomainError::NotFound(format!("product {code}")));
+        }
+        Ok(())
+    }
+
+    pub async fn list_serials(&self, query: SerialQuery) -> Result<Vec<SerialView>, DomainError> {
+        Ok(self.repo.list_serials(&query).await?)
+    }
+
+    pub async fn create_serial(&self, cmd: CreateSerialCommand) -> Result<SerialView, DomainError> {
+        require_text(&cmd.serial_number, "serial_number")?;
+        Ok(self.repo.insert_serial(&cmd).await?)
+    }
+
+    pub async fn update_serial(
+        &self,
+        id: Uuid,
+        cmd: UpdateSerialCommand,
+    ) -> Result<SerialView, DomainError> {
+        if let Some(serial) = &cmd.serial_number {
+            require_text(serial, "serial_number")?;
+        }
+        if let Some(status) = &cmd.status {
+            const ALLOWED: [&str; 6] = [
+                "in_stock",
+                "issued",
+                "installed",
+                "returned",
+                "damaged",
+                "expired",
+            ];
+            if !ALLOWED.contains(&status.as_str()) {
+                return Err(DomainError::Validation(format!("status ไม่ถูกต้อง: {status}")));
+            }
+        }
+        Ok(self.repo.update_serial(id, &cmd).await?)
+    }
+
+    /// ตี SN เป็นของหมดอายุ/ของเสีย — ตัดสต็อกออกจากคลัง 1 หน่วยด้วย
+    ///
+    /// ต้องเป็น SN ที่ยังอยู่ในคลัง (`in_stock`/`returned`) เท่านั้น
+    pub async fn write_off_serial(
+        &self,
+        id: Uuid,
+        cmd: WriteOffSerialCommand,
+        actor: &str,
+    ) -> Result<SerialView, DomainError> {
+        let serial = self
+            .repo
+            .get_serial(id)
+            .await?
+            .ok_or_else(|| DomainError::NotFound(format!("serial {id}")))?;
+        let reason = cmd.reason.trim().to_lowercase();
+        if reason != "expired" && reason != "damaged" {
+            return Err(DomainError::Validation(
+                "reason ต้องเป็น expired หรือ damaged".to_string(),
+            ));
+        }
+        if serial.status != "in_stock" && serial.status != "returned" {
+            return Err(DomainError::Validation(format!(
+                "SN {} อยู่สถานะ {} — ต้องคืนเข้าคลังก่อนจึงจะตัดจำหน่ายได้",
+                serial.serial_number, serial.status
+            )));
+        }
+        let warehouse_id = serial.warehouse_id.ok_or_else(|| {
+            DomainError::Validation("SN นี้ไม่มีคลังต้นทาง — ระบุคลังก่อนตัดจำหน่าย".to_string())
+        })?;
+
+        let note = cmd
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| format!("SN {} — {value}", serial.serial_number))
+            .unwrap_or_else(|| format!("SN {}", serial.serial_number));
+
+        stock_service::write_off(
+            self.repo.connection(),
+            WriteOffRequest {
+                sku_id: serial.sku_id,
+                warehouse_id,
+                quantity: 1.0,
+                reason: reason.clone(),
+                notes: Some(note),
+            },
+            None,
+            actor.to_string(),
+        )
+        .await
+        .map_err(stock_error)?;
+
+        Ok(self
+            .repo
+            .update_serial(
+                id,
+                &UpdateSerialCommand {
+                    serial_number: None,
+                    warehouse_id: None,
+                    expires_at: None,
+                    note: Some(format!("ตัดจำหน่าย ({reason})")),
+                    status: Some(reason),
+                },
+            )
+            .await?)
+    }
+
+    pub async fn delete_serial(&self, id: Uuid) -> Result<(), DomainError> {
+        if !self.repo.delete_serial(id).await? {
+            return Err(DomainError::NotFound(format!("serial {id}")));
+        }
+        Ok(())
+    }
+
+    pub async fn assign_serial(
+        &self,
+        id: Uuid,
+        cmd: AssignSerialCommand,
+    ) -> Result<SerialView, DomainError> {
+        self.get_vessel(cmd.vessel_id).await?;
+        Ok(self
+            .repo
+            .assign_serial(id, cmd.vessel_id, cmd.job_id)
+            .await?)
+    }
+
+    pub async fn return_serial(
+        &self,
+        id: Uuid,
+        cmd: ReturnSerialCommand,
+    ) -> Result<SerialView, DomainError> {
+        Ok(self.repo.return_serial(id, cmd.warehouse_id).await?)
+    }
+
+    pub async fn list_contact_summaries(
+        &self,
+        query: ContactQuery,
+    ) -> Result<Vec<ContactSummaryView>, DomainError> {
+        Ok(self.repo.list_contact_summaries(&query).await?)
+    }
+
+    /// ยอดคงเหลือบนเรือ (Location = VESSEL) — proxy ไป ledger ของ inventory
+    /// เพื่อให้ผู้ใช้ที่มีสิทธิ์ module `job_order` ดูได้โดยไม่ต้องมีสิทธิ์ inventory
+    pub async fn on_vessel_stock(
+        &self,
+        vessel_id: Uuid,
+    ) -> Result<Vec<inventory::application::stock_service::OnVesselRow>, DomainError> {
+        self.get_vessel(vessel_id).await?;
+        stock_service::on_vessel_stock(self.repo.connection(), vessel_id)
+            .await
+            .map_err(stock_error)
+    }
+
+    pub async fn update_contact(
+        &self,
+        id: Uuid,
+        cmd: UpdateContactCommand,
+    ) -> Result<ContactView, DomainError> {
+        if let Some(name) = &cmd.name {
+            require_text(name, "name")?;
+        }
+        Ok(self.repo.update_contact(id, &cmd).await?)
     }
 
     // =============================================================== projects
@@ -182,6 +563,20 @@ impl ServiceJobService {
                 &cmd.documents,
             )
             .await?;
+        // SN (ถ้าระบุ) → ผูกกับใบงาน/เรือทันที เพื่อไม่ให้ถูกใช้ซ้ำ
+        for item in &cmd.equipment {
+            if let (Some(sku_id), Some(serial)) = (
+                item.sku_id,
+                item.serial_number
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty()),
+            ) {
+                self.repo
+                    .issue_serial_to_job(sku_id, serial, vessel.id, job.id)
+                    .await?;
+            }
+        }
         self.repo
             .add_history(
                 job.id,
@@ -330,65 +725,79 @@ impl ServiceJobService {
         let mut nodes = Vec::with_capacity(groups.len());
         for group in groups {
             let group_hit = matches(&needle, &[&group.code, &group.name]);
-            let vessels = self.repo.list_vessels(group.id).await?;
-            let mut vessel_nodes = Vec::with_capacity(vessels.len());
+            let companies = self.repo.list_companies(group.id).await?;
+            let mut company_nodes = Vec::with_capacity(companies.len());
 
-            for vessel in vessels {
-                let vessel_hit = group_hit
-                    || matches(
-                        &needle,
-                        &[
-                            &vessel.code,
-                            &vessel.name,
-                            vessel.imo.as_deref().unwrap_or_default(),
-                            vessel.mmsi.as_deref().unwrap_or_default(),
-                        ],
-                    );
-                let projects = self.repo.list_projects(vessel.id).await?;
-                let mut project_nodes = Vec::with_capacity(projects.len());
+            for company in companies {
+                let company_hit = group_hit || matches(&needle, &[&company.code, &company.name]);
+                let vessels = self.repo.list_vessels_by_company(company.id).await?;
+                let mut vessel_nodes = Vec::with_capacity(vessels.len());
 
-                for project in projects {
-                    let project_hit = vessel_hit || matches(&needle, &[&project.code]);
-                    let jobs = self.repo.jobs_of_project(project.id).await?;
-                    let jobs = if needle.is_none() || project_hit {
-                        jobs
-                    } else {
-                        jobs.into_iter()
-                            .filter(|job| {
-                                matches(
-                                    &needle,
-                                    &[
-                                        job.job_no.as_deref().unwrap_or_default(),
-                                        job.plan_no.as_deref().unwrap_or_default(),
-                                        job.description.as_deref().unwrap_or_default(),
-                                    ],
-                                )
-                            })
-                            .collect()
-                    };
-                    if jobs.is_empty() && (needle.is_some() && !project_hit) {
+                for vessel in vessels {
+                    let vessel_hit = company_hit
+                        || matches(
+                            &needle,
+                            &[
+                                &vessel.code,
+                                &vessel.name,
+                                vessel.imo.as_deref().unwrap_or_default(),
+                                vessel.mmsi.as_deref().unwrap_or_default(),
+                            ],
+                        );
+                    let projects = self.repo.list_projects(vessel.id).await?;
+                    let mut project_nodes = Vec::with_capacity(projects.len());
+
+                    for project in projects {
+                        let project_hit = vessel_hit || matches(&needle, &[&project.code]);
+                        let jobs = self.repo.jobs_of_project(project.id).await?;
+                        let jobs = if needle.is_none() || project_hit {
+                            jobs
+                        } else {
+                            jobs.into_iter()
+                                .filter(|job| {
+                                    matches(
+                                        &needle,
+                                        &[
+                                            job.job_no.as_deref().unwrap_or_default(),
+                                            job.plan_no.as_deref().unwrap_or_default(),
+                                            job.description.as_deref().unwrap_or_default(),
+                                        ],
+                                    )
+                                })
+                                .collect()
+                        };
+                        if jobs.is_empty() && (needle.is_some() && !project_hit) {
+                            continue;
+                        }
+                        project_nodes.push(ProjectNodeView { project, jobs });
+                    }
+
+                    if project_nodes.is_empty() && needle.is_some() && !vessel_hit {
                         continue;
                     }
-                    project_nodes.push(ProjectNodeView { project, jobs });
+                    vessel_nodes.push(VesselNodeView {
+                        open_jobs: self.repo.count_open_jobs(vessel.id).await?,
+                        suspended: self.repo.current_suspension(vessel.id).await?,
+                        vessel,
+                        projects: project_nodes,
+                    });
                 }
 
-                if project_nodes.is_empty() && needle.is_some() && !vessel_hit {
+                if vessel_nodes.is_empty() && needle.is_some() && !company_hit {
                     continue;
                 }
-                vessel_nodes.push(VesselNodeView {
-                    open_jobs: self.repo.count_open_jobs(vessel.id).await?,
-                    suspended: self.repo.current_suspension(vessel.id).await?,
-                    vessel,
-                    projects: project_nodes,
+                company_nodes.push(CompanyNodeView {
+                    company,
+                    vessels: vessel_nodes,
                 });
             }
 
-            if vessel_nodes.is_empty() && needle.is_some() && !group_hit {
+            if company_nodes.is_empty() && needle.is_some() && !group_hit {
                 continue;
             }
             nodes.push(GroupNodeView {
                 group,
-                vessels: vessel_nodes,
+                companies: company_nodes,
             });
         }
 
@@ -443,6 +852,24 @@ impl ServiceJobService {
             .await;
         if action == JobAction::Complete {
             self.after_complete(&job, actor).await?;
+        }
+        // ยกเลิกงาน → คืน SN ที่ผูกกับงานนี้เข้าคลัง (ไม่ค้างสถานะ issued)
+        if action == JobAction::Cancel {
+            if let Some(detail) = self.repo.job_detail(id).await? {
+                for item in &detail.equipment {
+                    if let (Some(sku_id), Some(serial)) = (
+                        item.sku_id,
+                        item.serial_number
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty()),
+                    ) {
+                        self.repo
+                            .settle_serial(sku_id, serial, job.vessel_id, job.id, false)
+                            .await?;
+                    }
+                }
+            }
         }
 
         self.detail(id).await
@@ -511,6 +938,19 @@ impl ServiceJobService {
                         .await?;
                 }
                 _ => {}
+            }
+            // sync ทะเบียน SN กับสถานะจริงบนเรือ
+            if let (Some(sku_id), Some(serial)) = (
+                item.sku_id,
+                item.serial_number
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty()),
+            ) {
+                let installed = matches!(item.action.as_str(), "install" | "replace");
+                self.repo
+                    .settle_serial(sku_id, serial, job.vessel_id, job.id, installed)
+                    .await?;
             }
         }
 
@@ -1091,6 +1531,9 @@ impl ServiceJobService {
                 reference_id: Some(job_id),
                 reference_number: Some(number.clone()),
                 notes: cmd.notes,
+                // ของออกจากคลังไปที่ Location = เรือของใบงานนี้
+                location_type: Some("VESSEL".to_string()),
+                location_id: Some(job.vessel_id),
             },
             idempotency_key,
             actor.to_string(),
@@ -1388,6 +1831,13 @@ impl ServiceJobService {
 }
 
 const EQUIPMENT_ACTIONS: [&str; 4] = ["install", "remove", "replace", "check"];
+
+fn require_text(value: &str, field: &str) -> Result<(), DomainError> {
+    if value.trim().is_empty() {
+        return Err(DomainError::Validation(format!("{field} ห้ามว่าง")));
+    }
+    Ok(())
+}
 
 fn trim_opt(value: Option<String>) -> Option<String> {
     value

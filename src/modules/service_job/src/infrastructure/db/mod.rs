@@ -12,13 +12,17 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, State
 use uuid::Uuid;
 
 use crate::application::dto::{
-    AssignmentInput, AssignmentView, AttachmentView, CalendarEventView, CalendarQuery, ContactView,
-    CreateContactCommand, CreateGroupCommand, CreateProjectCommand, CreateSuspensionCommand,
-    CreateVesselCommand, DocumentInput, DocumentView, EquipmentInput, EquipmentView, GroupView,
-    HistoryView, JobDetailView, JobListQuery, JobMaterialsView, JobNotificationList,
-    JobNotificationView, JobSummaryView, MaterialMovementView, PaginatedJobs, ProjectView,
-    ReportView, StatsView, SuspensionView, UpdateVesselCommand, VesselEquipmentView, VesselView,
-    WaiverView,
+    AssignmentInput, AssignmentView, AttachmentView, CalendarEventView, CalendarQuery, CompanyView,
+    ContactQuery, ContactSummaryView, ContactView, CreateCompanyCommand, CreateContactCommand,
+    CreateGroupCommand, CreatePortCommand, CreateProductCommand, CreateProjectCommand,
+    CreateProvinceCommand, CreateSerialCommand, CreateSuspensionCommand, CreateVesselCommand,
+    DocumentInput, DocumentView, EquipmentInput, EquipmentView, GroupView, HistoryView,
+    JobDetailView, JobListQuery, JobMaterialsView, JobNotificationList, JobNotificationView,
+    JobSummaryView, MasterQuery, MaterialMovementView, PaginatedJobs, PortView, ProductView,
+    ProjectView, ProvinceView, ReportView, SerialQuery, SerialView, StatsView, SuspensionView,
+    UpdateCompanyCommand, UpdateContactCommand, UpdateGroupCommand, UpdatePortCommand,
+    UpdateProductCommand, UpdateProvinceCommand, UpdateSerialCommand, UpdateVesselCommand,
+    VesselEquipmentView, VesselView, WaiverView,
 };
 use crate::domain::{JobAction, JobStatus, ReportTemplate, RepositoryError, ServiceJob, WorkType};
 
@@ -214,25 +218,160 @@ impl PostgresServiceJobRepository {
             .map(|row| group_from(&row)))
     }
 
+    pub async fn update_group(
+        &self,
+        id: Uuid,
+        cmd: &UpdateGroupCommand,
+    ) -> Result<GroupView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE service_groups SET
+                    name       = COALESCE($2, name),
+                    kind       = COALESCE($3, kind),
+                    tax_id     = COALESCE($4, tax_id),
+                    address    = COALESCE($5, address),
+                    tel        = COALESCE($6, tel),
+                    email      = COALESCE($7, email),
+                    is_active  = COALESCE(CAST($8 AS boolean), is_active),
+                    updated_at = now()
+                WHERE id = CAST($1 AS uuid)
+                RETURNING id::text, code, name, kind, tax_id, address, tel, email, is_active
+                "#,
+                vec![
+                    st(id.to_string()),
+                    ost(cmd.name.clone()),
+                    ost(cmd.kind.clone()),
+                    ost(cmd.tax_id.clone()),
+                    ost(cmd.address.clone()),
+                    ost(cmd.tel.clone()),
+                    ost(cmd.email.clone()),
+                    ost(cmd.is_active.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("group {id}")))?;
+        Ok(group_from(&row))
+    }
+
+    // ------------------------------------------------------------- companies
+    pub async fn insert_company(
+        &self,
+        group_id: Uuid,
+        cmd: &CreateCompanyCommand,
+    ) -> Result<CompanyView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_companies (group_id, code, name, tax_id, address, tel, email)
+                VALUES (CAST($1 AS uuid), UPPER($2), $3, $4, $5, $6, $7)
+                RETURNING id::text, group_id::text, code, name, tax_id, address, tel, email, is_active
+                "#,
+                vec![
+                    st(group_id.to_string()),
+                    st(cmd.code.trim()),
+                    st(cmd.name.trim()),
+                    ost(cmd.tax_id.clone()),
+                    ost(cmd.address.clone()),
+                    ost(cmd.tel.clone()),
+                    ost(cmd.email.clone()),
+                ],
+            )
+            .await
+            .map_err(|e| match e {
+                RepositoryError::Database(sea_orm::DbErr::Query(m))
+                    if m.to_string().contains("duplicate") =>
+                {
+                    RepositoryError::Duplicate(format!("company code {}", cmd.code))
+                }
+                other => other,
+            })?
+            .ok_or_else(|| RepositoryError::NotFound("service_companies".to_string()))?;
+        Ok(company_from(&row))
+    }
+
+    pub async fn list_companies(
+        &self,
+        group_id: Uuid,
+    ) -> Result<Vec<CompanyView>, RepositoryError> {
+        Ok(self
+            .all(
+                "SELECT id::text, group_id::text, code, name, tax_id, address, tel, email, is_active
+                 FROM service_companies WHERE group_id = CAST($1 AS uuid) ORDER BY code ASC",
+                vec![st(group_id.to_string())],
+            )
+            .await?
+            .iter()
+            .map(company_from)
+            .collect())
+    }
+
+    pub async fn get_company(&self, id: Uuid) -> Result<Option<CompanyView>, RepositoryError> {
+        Ok(self
+            .one(
+                "SELECT id::text, group_id::text, code, name, tax_id, address, tel, email, is_active
+                 FROM service_companies WHERE id = CAST($1 AS uuid)",
+                vec![st(id.to_string())],
+            )
+            .await?
+            .map(|row| company_from(&row)))
+    }
+
+    pub async fn update_company(
+        &self,
+        id: Uuid,
+        cmd: &UpdateCompanyCommand,
+    ) -> Result<CompanyView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE service_companies SET
+                    name       = COALESCE($2, name),
+                    tax_id     = COALESCE($3, tax_id),
+                    address    = COALESCE($4, address),
+                    tel        = COALESCE($5, tel),
+                    email      = COALESCE($6, email),
+                    is_active  = COALESCE(CAST($7 AS boolean), is_active),
+                    updated_at = now()
+                WHERE id = CAST($1 AS uuid)
+                RETURNING id::text, group_id::text, code, name, tax_id, address, tel, email, is_active
+                "#,
+                vec![
+                    st(id.to_string()),
+                    ost(cmd.name.clone()),
+                    ost(cmd.tax_id.clone()),
+                    ost(cmd.address.clone()),
+                    ost(cmd.tel.clone()),
+                    ost(cmd.email.clone()),
+                    ost(cmd.is_active.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("company {id}")))?;
+        Ok(company_from(&row))
+    }
+
     // --------------------------------------------------------------- vessels
     pub async fn insert_vessel(
         &self,
         group_id: Uuid,
+        company_id: Uuid,
         cmd: &CreateVesselCommand,
     ) -> Result<VesselView, RepositoryError> {
         let row = self
             .one(
                 r#"
-                INSERT INTO vessels (group_id, code, name, ves_type, callsign, imo, mmsi,
-                                     year_built, flag, gross_tonnage, home_port, survey_required)
-                VALUES (CAST($1 AS uuid), UPPER($2), $3, $4, $5, $6, $7, $8, $9, $10, $11,
-                        COALESCE(CAST($12 AS boolean), TRUE))
-                RETURNING id::text, group_id::text, code, name, ves_type, callsign, imo, mmsi,
-                          year_built, flag, gross_tonnage, home_port,
+                INSERT INTO vessels (group_id, company_id, code, name, ves_type, callsign, imo, mmsi,
+                                     year_built, flag, gross_tonnage, home_port, voip_no, survey_required)
+                VALUES (CAST($1 AS uuid), CAST($2 AS uuid), UPPER($3), $4, $5, $6, $7, $8, $9, $10,
+                        $11, $12, $13, COALESCE(CAST($14 AS boolean), TRUE))
+                RETURNING id::text, group_id::text, company_id::text, code, name, ves_type, callsign,
+                          imo, mmsi, year_built, flag, gross_tonnage, home_port, voip_no,
                           survey_required, is_active
                 "#,
                 vec![
                     st(group_id.to_string()),
+                    st(company_id.to_string()),
                     st(cmd.code.trim()),
                     st(cmd.name.trim()),
                     ost(cmd.ves_type.clone()),
@@ -243,6 +382,7 @@ impl PostgresServiceJobRepository {
                     ost(cmd.flag.clone()),
                     ost(cmd.gross_tonnage.clone()),
                     ost(cmd.home_port.clone()),
+                    ost(cmd.voip_no.clone()),
                     ost(cmd.survey_required.map(|v| v.to_string())),
                 ],
             )
@@ -259,14 +399,40 @@ impl PostgresServiceJobRepository {
         Ok(vessel_from(&row))
     }
 
+    /// เรือทั้งหมดของ Group (ข้ามทุกบริษัท) — endpoint เดิม `GET /groups/:id/vessels`
     pub async fn list_vessels(&self, group_id: Uuid) -> Result<Vec<VesselView>, RepositoryError> {
+        self.vessels_where(
+            "v.group_id = CAST($1 AS uuid) ORDER BY v.code ASC",
+            vec![st(group_id.to_string())],
+        )
+        .await
+    }
+
+    /// เรือของบริษัทเดียว — ใช้ทั้ง Working Tree และหน้าจัดการบริษัท
+    pub async fn list_vessels_by_company(
+        &self,
+        company_id: Uuid,
+    ) -> Result<Vec<VesselView>, RepositoryError> {
+        self.vessels_where(
+            "v.company_id = CAST($1 AS uuid) ORDER BY v.code ASC",
+            vec![st(company_id.to_string())],
+        )
+        .await
+    }
+
+    async fn vessels_where(
+        &self,
+        filter: &str,
+        values: Vec<Value>,
+    ) -> Result<Vec<VesselView>, RepositoryError> {
+        let sql = format!(
+            "SELECT v.id::text, v.group_id::text, v.company_id::text, v.code, v.name, v.ves_type,
+                    v.callsign, v.imo, v.mmsi, v.year_built, v.flag, v.gross_tonnage, v.home_port,
+                    v.voip_no, v.survey_required, v.is_active
+             FROM vessels v WHERE {filter}"
+        );
         Ok(self
-            .all(
-                "SELECT id::text, group_id::text, code, name, ves_type, callsign, imo, mmsi,
-                        year_built, flag, gross_tonnage, home_port, survey_required, is_active
-                 FROM vessels WHERE group_id = CAST($1 AS uuid) ORDER BY code ASC",
-                vec![st(group_id.to_string())],
-            )
+            .all(&sql, values)
             .await?
             .iter()
             .map(vessel_from)
@@ -276,8 +442,9 @@ impl PostgresServiceJobRepository {
     pub async fn get_vessel(&self, id: Uuid) -> Result<Option<VesselView>, RepositoryError> {
         Ok(self
             .one(
-                "SELECT id::text, group_id::text, code, name, ves_type, callsign, imo, mmsi,
-                        year_built, flag, gross_tonnage, home_port, survey_required, is_active
+                "SELECT id::text, group_id::text, company_id::text, code, name, ves_type, callsign,
+                        imo, mmsi, year_built, flag, gross_tonnage, home_port, voip_no,
+                        survey_required, is_active
                  FROM vessels WHERE id = CAST($1 AS uuid)",
                 vec![st(id.to_string())],
             )
@@ -303,12 +470,14 @@ impl PostgresServiceJobRepository {
                     flag            = COALESCE($8, flag),
                     gross_tonnage   = COALESCE($9, gross_tonnage),
                     home_port       = COALESCE($10, home_port),
-                    survey_required = COALESCE(CAST($11 AS boolean), survey_required),
-                    is_active       = COALESCE(CAST($12 AS boolean), is_active),
+                    voip_no         = COALESCE($11, voip_no),
+                    survey_required = COALESCE(CAST($12 AS boolean), survey_required),
+                    is_active       = COALESCE(CAST($13 AS boolean), is_active),
                     updated_at      = now()
                 WHERE id = CAST($1 AS uuid)
-                RETURNING id::text, group_id::text, code, name, ves_type, callsign, imo, mmsi,
-                          year_built, flag, gross_tonnage, home_port, survey_required, is_active
+                RETURNING id::text, group_id::text, company_id::text, code, name, ves_type,
+                          callsign, imo, mmsi, year_built, flag, gross_tonnage, home_port,
+                          voip_no, survey_required, is_active
                 "#,
                 vec![
                     st(id.to_string()),
@@ -321,6 +490,7 @@ impl PostgresServiceJobRepository {
                     ost(cmd.flag.clone()),
                     ost(cmd.gross_tonnage.clone()),
                     ost(cmd.home_port.clone()),
+                    ost(cmd.voip_no.clone()),
                     ost(cmd.survey_required.map(|v| v.to_string())),
                     ost(cmd.is_active.map(|v| v.to_string())),
                 ],
@@ -1702,6 +1872,7 @@ impl PostgresServiceJobRepository {
             .all(
                 r#"
                 SELECT id::text, vessel_id::text AS vessel_id, job_id::text AS job_id,
+                       sku_id::text AS sku_id,
                        code, name, serial_number,
                        to_char(quantity, 'FM999999990.0000') AS quantity,
                        status,
@@ -1747,14 +1918,16 @@ impl PostgresServiceJobRepository {
                 self.exec(
                     r#"
                     UPDATE vessel_equipment
-                    SET job_id = CAST($2 AS uuid), code = $3, name = $4, quantity = $5,
-                        status = 'installed', installed_at = CAST($6 AS date),
+                    SET job_id = CAST($2 AS uuid), sku_id = CAST($3 AS uuid),
+                        code = $4, name = $5, quantity = $6,
+                        status = 'installed', installed_at = CAST($7 AS date),
                         removed_at = NULL, updated_at = now()
-                    WHERE vessel_id = CAST($1 AS uuid) AND serial_number = $7
+                    WHERE vessel_id = CAST($1 AS uuid) AND serial_number = $8
                     "#,
                     vec![
                         st(vessel_id.to_string()),
                         ost(job_id.map(|id| id.to_string())),
+                        ost(item.sku_id.map(|id| id.to_string())),
                         ost(item.code.clone()),
                         st(item.name.trim().to_string()),
                         Value::from(item.quantity.unwrap_or(1.0)),
@@ -1770,13 +1943,15 @@ impl PostgresServiceJobRepository {
         self.exec(
             r#"
             INSERT INTO vessel_equipment
-                (vessel_id, job_id, code, name, serial_number, quantity, status, installed_at, note)
-            VALUES (CAST($1 AS uuid), CAST($2 AS uuid), $3, $4, $5, $6, 'installed',
-                    CAST($7 AS date), $8)
+                (vessel_id, job_id, sku_id, code, name, serial_number, quantity, status,
+                 installed_at, note)
+            VALUES (CAST($1 AS uuid), CAST($2 AS uuid), CAST($3 AS uuid), $4, $5, $6, $7,
+                    'installed', CAST($8 AS date), $9)
             "#,
             vec![
                 st(vessel_id.to_string()),
                 ost(job_id.map(|id| id.to_string())),
+                ost(item.sku_id.map(|id| id.to_string())),
                 ost(item.code.clone()),
                 st(item.name.trim().to_string()),
                 ost(serial),
@@ -2115,9 +2290,745 @@ impl PostgresServiceJobRepository {
                 view.returns.push(movement);
             }
         }
+
         view.net_total = view.issued_total - view.returned_total;
         view.net_cost = view.issued_cost - view.returned_cost;
         Ok(view)
+    }
+
+    // ======================================================== master data
+    // จังหวัด / ท่าเรือ / ผลิตภัณฑ์ / ผู้ติดต่อ / ทะเบียน SN
+
+    pub async fn list_provinces(
+        &self,
+        query: &MasterQuery,
+    ) -> Result<Vec<ProvinceView>, RepositoryError> {
+        let mut sql =
+            String::from("SELECT id::text, code, name, region, is_active FROM service_provinces");
+        let mut values: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            values.push(st(format!("%{q}%")));
+            let n = values.len();
+            clauses.push(format!("(code ILIKE ${n} OR name ILIKE ${n})"));
+        }
+        if let Some(active) = query.is_active {
+            values.push(Value::from(active));
+            clauses.push(format!("is_active = ${}", values.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY name ASC");
+        Ok(self
+            .all(&sql, values)
+            .await?
+            .iter()
+            .map(province_from)
+            .collect())
+    }
+
+    pub async fn insert_province(
+        &self,
+        cmd: &CreateProvinceCommand,
+    ) -> Result<ProvinceView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_provinces (code, name, region)
+                VALUES (UPPER($1), $2, $3)
+                RETURNING id::text, code, name, region, is_active
+                "#,
+                vec![
+                    st(cmd.code.trim()),
+                    st(cmd.name.trim()),
+                    ost(cmd.region.clone()),
+                ],
+            )
+            .await
+            .map_err(duplicate_to_conflict("province code"))?
+            .ok_or_else(|| RepositoryError::NotFound("service_provinces".to_string()))?;
+        Ok(province_from(&row))
+    }
+
+    pub async fn update_province(
+        &self,
+        id: Uuid,
+        cmd: &UpdateProvinceCommand,
+    ) -> Result<ProvinceView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE service_provinces SET
+                    name       = COALESCE($2, name),
+                    region     = COALESCE($3, region),
+                    is_active  = COALESCE(CAST($4 AS boolean), is_active),
+                    updated_at = now()
+                WHERE id = CAST($1 AS uuid)
+                RETURNING id::text, code, name, region, is_active
+                "#,
+                vec![
+                    st(id.to_string()),
+                    ost(cmd.name.clone()),
+                    ost(cmd.region.clone()),
+                    ost(cmd.is_active.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("province {id}")))?;
+        Ok(province_from(&row))
+    }
+
+    pub async fn delete_province(&self, id: Uuid) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM service_provinces WHERE id = CAST($1 AS uuid)",
+                vec![st(id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    pub async fn list_ports(&self, query: &MasterQuery) -> Result<Vec<PortView>, RepositoryError> {
+        let mut sql = String::from(
+            "SELECT id::text, code, name, province, country, note, is_active FROM service_ports",
+        );
+        let mut values: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            values.push(st(format!("%{q}%")));
+            let n = values.len();
+            clauses.push(format!(
+                "(code ILIKE ${n} OR name ILIKE ${n} OR province ILIKE ${n})"
+            ));
+        }
+        if let Some(active) = query.is_active {
+            values.push(Value::from(active));
+            clauses.push(format!("is_active = ${}", values.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY province ASC NULLS LAST, name ASC");
+        Ok(self
+            .all(&sql, values)
+            .await?
+            .iter()
+            .map(port_from)
+            .collect())
+    }
+
+    pub async fn insert_port(&self, cmd: &CreatePortCommand) -> Result<PortView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_ports (code, name, province, country, note)
+                VALUES (UPPER($1), $2, $3, COALESCE($4, 'Thailand'), $5)
+                RETURNING id::text, code, name, province, country, note, is_active
+                "#,
+                vec![
+                    st(cmd.code.trim()),
+                    st(cmd.name.trim()),
+                    ost(cmd.province.clone()),
+                    ost(cmd.country.clone()),
+                    ost(cmd.note.clone()),
+                ],
+            )
+            .await
+            .map_err(duplicate_to_conflict("port code"))?
+            .ok_or_else(|| RepositoryError::NotFound("service_ports".to_string()))?;
+        Ok(port_from(&row))
+    }
+
+    pub async fn update_port(
+        &self,
+        id: Uuid,
+        cmd: &UpdatePortCommand,
+    ) -> Result<PortView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE service_ports SET
+                    name       = COALESCE($2, name),
+                    province   = COALESCE($3, province),
+                    country    = COALESCE($4, country),
+                    note       = COALESCE($5, note),
+                    is_active  = COALESCE(CAST($6 AS boolean), is_active),
+                    updated_at = now()
+                WHERE id = CAST($1 AS uuid)
+                RETURNING id::text, code, name, province, country, note, is_active
+                "#,
+                vec![
+                    st(id.to_string()),
+                    ost(cmd.name.clone()),
+                    ost(cmd.province.clone()),
+                    ost(cmd.country.clone()),
+                    ost(cmd.note.clone()),
+                    ost(cmd.is_active.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("port {id}")))?;
+        Ok(port_from(&row))
+    }
+
+    pub async fn delete_port(&self, id: Uuid) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM service_ports WHERE id = CAST($1 AS uuid)",
+                vec![st(id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    pub async fn list_products(
+        &self,
+        query: &MasterQuery,
+    ) -> Result<Vec<ProductView>, RepositoryError> {
+        let mut sql = String::from("SELECT code, name, category, is_active FROM service_products");
+        let mut values: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            values.push(st(format!("%{q}%")));
+            let n = values.len();
+            clauses.push(format!("(code ILIKE ${n} OR name ILIKE ${n})"));
+        }
+        if let Some(active) = query.is_active {
+            values.push(Value::from(active));
+            clauses.push(format!("is_active = ${}", values.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY name ASC");
+        Ok(self
+            .all(&sql, values)
+            .await?
+            .iter()
+            .map(product_from)
+            .collect())
+    }
+
+    pub async fn insert_product(
+        &self,
+        cmd: &CreateProductCommand,
+    ) -> Result<ProductView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO service_products (code, name, category)
+                VALUES ($1, $2, $3)
+                RETURNING code, name, category, is_active
+                "#,
+                vec![
+                    st(cmd.code.trim()),
+                    st(cmd.name.trim()),
+                    ost(cmd.category.clone()),
+                ],
+            )
+            .await
+            .map_err(duplicate_to_conflict("product code"))?
+            .ok_or_else(|| RepositoryError::NotFound("service_products".to_string()))?;
+        Ok(product_from(&row))
+    }
+
+    pub async fn update_product(
+        &self,
+        code: &str,
+        cmd: &UpdateProductCommand,
+    ) -> Result<ProductView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE service_products SET
+                    name       = COALESCE($2, name),
+                    category   = COALESCE($3, category),
+                    is_active  = COALESCE(CAST($4 AS boolean), is_active),
+                    updated_at = now()
+                WHERE code = $1
+                RETURNING code, name, category, is_active
+                "#,
+                vec![
+                    st(code),
+                    ost(cmd.name.clone()),
+                    ost(cmd.category.clone()),
+                    ost(cmd.is_active.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("product {code}")))?;
+        Ok(product_from(&row))
+    }
+
+    pub async fn delete_product(&self, code: &str) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM service_products WHERE code = $1",
+                vec![st(code)],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    const SERIAL_PROJECTION: &'static str = r#"
+        s.id::text AS id, s.sku_id::text AS sku_id, k.sku_code, k.name AS sku_name,
+        s.serial_number,
+        s.warehouse_id::text AS warehouse_id, w.code AS warehouse_code,
+        s.vessel_id::text AS vessel_id, v.code AS vessel_code, v.name AS vessel_name,
+        s.job_id::text AS job_id, j.job_no,
+        s.status,
+        to_char(s.installed_at, 'YYYY-MM-DD') AS installed_at,
+        to_char(s.returned_at, 'YYYY-MM-DD') AS returned_at,
+        to_char(s.expires_at, 'YYYY-MM-DD') AS expires_at,
+        s.note
+    "#;
+
+    pub async fn list_serials(
+        &self,
+        query: &SerialQuery,
+    ) -> Result<Vec<SerialView>, RepositoryError> {
+        let mut sql = format!(
+            "SELECT {} FROM sku_serials s
+             JOIN skus k ON k.id = s.sku_id
+             LEFT JOIN warehouses w ON w.id = s.warehouse_id
+             LEFT JOIN vessels v ON v.id = s.vessel_id
+             LEFT JOIN service_jobs j ON j.id = s.job_id",
+            Self::SERIAL_PROJECTION
+        );
+        let mut values: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            values.push(st(format!("%{q}%")));
+            let n = values.len();
+            clauses.push(format!(
+                "(s.serial_number ILIKE ${n} OR k.sku_code ILIKE ${n} OR k.name ILIKE ${n})"
+            ));
+        }
+        if let Some(sku_id) = query.sku_id {
+            values.push(st(sku_id.to_string()));
+            clauses.push(format!("s.sku_id = CAST(${} AS uuid)", values.len()));
+        }
+        if let Some(vessel_id) = query.vessel_id {
+            values.push(st(vessel_id.to_string()));
+            clauses.push(format!("s.vessel_id = CAST(${} AS uuid)", values.len()));
+        }
+        if let Some(status) = query.status.as_deref().filter(|s| !s.trim().is_empty()) {
+            values.push(st(status.trim().to_string()));
+            clauses.push(format!("s.status = ${}", values.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY s.created_at DESC, k.sku_code ASC");
+        Ok(self
+            .all(&sql, values)
+            .await?
+            .iter()
+            .map(serial_from)
+            .collect())
+    }
+
+    pub async fn get_serial(&self, id: Uuid) -> Result<Option<SerialView>, RepositoryError> {
+        Ok(self
+            .one(
+                &format!(
+                    "SELECT {} FROM sku_serials s
+                     JOIN skus k ON k.id = s.sku_id
+                     LEFT JOIN warehouses w ON w.id = s.warehouse_id
+                     LEFT JOIN vessels v ON v.id = s.vessel_id
+                     LEFT JOIN service_jobs j ON j.id = s.job_id
+                     WHERE s.id = CAST($1 AS uuid)",
+                    Self::SERIAL_PROJECTION
+                ),
+                vec![st(id.to_string())],
+            )
+            .await?
+            .as_ref()
+            .map(serial_from))
+    }
+
+    pub async fn insert_serial(
+        &self,
+        cmd: &CreateSerialCommand,
+    ) -> Result<SerialView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                INSERT INTO sku_serials (sku_id, serial_number, warehouse_id, expires_at, note)
+                VALUES (CAST($1 AS uuid), $2, CAST($3 AS uuid), CAST($4 AS date), $5)
+                RETURNING id::text AS id
+                "#,
+                vec![
+                    st(cmd.sku_id.to_string()),
+                    st(cmd.serial_number.trim()),
+                    ost(cmd.warehouse_id.map(|id| id.to_string())),
+                    ds(cmd.expires_at),
+                    ost(cmd.note.clone()),
+                ],
+            )
+            .await
+            .map_err(duplicate_to_conflict("serial number"))?
+            .ok_or_else(|| RepositoryError::NotFound("sku_serials".to_string()))?;
+        let id = Uuid::parse_str(&s(&row, "id")).unwrap_or_default();
+        self.get_serial(id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound("sku_serials".to_string()))
+    }
+
+    pub async fn update_serial(
+        &self,
+        id: Uuid,
+        cmd: &UpdateSerialCommand,
+    ) -> Result<SerialView, RepositoryError> {
+        self.exec(
+            r#"
+            UPDATE sku_serials SET
+                serial_number = COALESCE($2, serial_number),
+                warehouse_id  = CAST(COALESCE($3, warehouse_id::text) AS uuid),
+                expires_at    = COALESCE(CAST($4 AS date), expires_at),
+                note          = COALESCE($5, note),
+                status        = COALESCE($6, status),
+                installed_at  = CASE
+                    WHEN $6 = 'installed' AND installed_at IS NULL THEN CURRENT_DATE
+                    ELSE installed_at END,
+                returned_at   = CASE
+                    WHEN $6 IN ('returned', 'in_stock') THEN CURRENT_DATE
+                    ELSE returned_at END,
+                updated_at    = now()
+            WHERE id = CAST($1 AS uuid)
+            "#,
+            vec![
+                st(id.to_string()),
+                ost(cmd.serial_number.clone().map(|v| v.trim().to_string())),
+                ost(cmd.warehouse_id.map(|v| v.to_string())),
+                ds(cmd.expires_at),
+                ost(cmd.note.clone()),
+                ost(cmd.status.clone()),
+            ],
+        )
+        .await
+        .map_err(duplicate_to_conflict("serial number"))?;
+        self.get_serial(id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("serial {id}")))
+    }
+
+    pub async fn delete_serial(&self, id: Uuid) -> Result<bool, RepositoryError> {
+        let affected = self
+            .exec(
+                "DELETE FROM sku_serials WHERE id = CAST($1 AS uuid)",
+                vec![st(id.to_string())],
+            )
+            .await?;
+        Ok(affected > 0)
+    }
+
+    pub async fn assign_serial(
+        &self,
+        id: Uuid,
+        vessel_id: Uuid,
+        job_id: Option<Uuid>,
+    ) -> Result<SerialView, RepositoryError> {
+        self.exec(
+            r#"
+            UPDATE sku_serials SET
+                vessel_id    = CAST($2 AS uuid),
+                job_id       = CAST($3 AS uuid),
+                status       = 'installed',
+                installed_at = COALESCE(installed_at, CURRENT_DATE),
+                returned_at  = NULL,
+                updated_at   = now()
+            WHERE id = CAST($1 AS uuid)
+            "#,
+            vec![
+                st(id.to_string()),
+                st(vessel_id.to_string()),
+                ost(job_id.map(|v| v.to_string())),
+            ],
+        )
+        .await?;
+        self.get_serial(id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("serial {id}")))
+    }
+
+    pub async fn return_serial(
+        &self,
+        id: Uuid,
+        warehouse_id: Option<Uuid>,
+    ) -> Result<SerialView, RepositoryError> {
+        self.exec(
+            r#"
+            UPDATE sku_serials SET
+                status       = 'returned',
+                returned_at  = CURRENT_DATE,
+                vessel_id    = NULL,
+                job_id       = NULL,
+                warehouse_id = CAST(COALESCE($2, warehouse_id::text) AS uuid),
+                updated_at   = now()
+            WHERE id = CAST($1 AS uuid)
+            "#,
+            vec![st(id.to_string()), ost(warehouse_id.map(|v| v.to_string()))],
+        )
+        .await?;
+        self.get_serial(id)
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("serial {id}")))
+    }
+
+    /// ผู้ติดต่อทั้งหมด (หน้าตั้งค่า) — พร้อมชื่อเรือ/บริษัท/กลุ่ม
+    pub async fn list_contact_summaries(
+        &self,
+        query: &ContactQuery,
+    ) -> Result<Vec<ContactSummaryView>, RepositoryError> {
+        let mut sql = String::from(
+            r#"
+            SELECT c.id::text AS id, c.vessel_id::text AS vessel_id,
+                   v.code AS vessel_code, v.name AS vessel_name,
+                   co.name AS company_name, g.name AS group_name,
+                   c.name, c.tel, c.email, c.is_primary
+            FROM vessel_contacts c
+            JOIN vessels v ON v.id = c.vessel_id
+            LEFT JOIN service_companies co ON co.id = v.company_id
+            JOIN service_groups g ON g.id = v.group_id
+            "#,
+        );
+        let mut values: Vec<Value> = Vec::new();
+        let mut clauses: Vec<String> = Vec::new();
+        if let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+            values.push(st(format!("%{q}%")));
+            let n = values.len();
+            clauses.push(format!(
+                "(c.name ILIKE ${n} OR c.tel ILIKE ${n} OR c.email ILIKE ${n} OR v.name ILIKE ${n})"
+            ));
+        }
+        if let Some(vessel_id) = query.vessel_id {
+            values.push(st(vessel_id.to_string()));
+            clauses.push(format!("c.vessel_id = CAST(${} AS uuid)", values.len()));
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY v.name ASC, c.is_primary DESC, c.name ASC");
+        Ok(self
+            .all(&sql, values)
+            .await?
+            .iter()
+            .map(contact_summary_from)
+            .collect())
+    }
+
+    pub async fn update_contact(
+        &self,
+        id: Uuid,
+        cmd: &UpdateContactCommand,
+    ) -> Result<ContactView, RepositoryError> {
+        let row = self
+            .one(
+                r#"
+                UPDATE vessel_contacts SET
+                    name       = COALESCE($2, name),
+                    tel        = COALESCE($3, tel),
+                    email      = COALESCE($4, email),
+                    is_primary = COALESCE(CAST($5 AS boolean), is_primary)
+                WHERE id = CAST($1 AS uuid)
+                RETURNING id::text, vessel_id::text AS vessel_id, name, tel, email, is_primary
+                "#,
+                vec![
+                    st(id.to_string()),
+                    ost(cmd.name.clone()),
+                    ost(cmd.tel.clone()),
+                    ost(cmd.email.clone()),
+                    ost(cmd.is_primary.map(|v| v.to_string())),
+                ],
+            )
+            .await?
+            .ok_or_else(|| RepositoryError::NotFound(format!("contact {id}")))?;
+        Ok(contact_from(&row))
+    }
+
+    /// ผูก SN กับใบงานตอนสร้าง/แก้ใบงาน (ถ้ามี sku_id + serial)
+    pub async fn issue_serial_to_job(
+        &self,
+        sku_id: Uuid,
+        serial_number: &str,
+        vessel_id: Uuid,
+        job_id: Uuid,
+    ) -> Result<(), RepositoryError> {
+        self.exec(
+            r#"
+            INSERT INTO sku_serials (sku_id, serial_number, vessel_id, job_id, status)
+            VALUES (CAST($1 AS uuid), $2, CAST($3 AS uuid), CAST($4 AS uuid), 'issued')
+            ON CONFLICT (sku_id, serial_number) DO UPDATE SET
+                vessel_id   = EXCLUDED.vessel_id,
+                job_id      = EXCLUDED.job_id,
+                status      = 'issued',
+                returned_at = NULL,
+                updated_at  = now()
+            WHERE sku_serials.status IN ('in_stock', 'returned')
+               OR sku_serials.job_id = EXCLUDED.job_id
+            "#,
+            vec![
+                st(sku_id.to_string()),
+                st(serial_number.trim()),
+                st(vessel_id.to_string()),
+                st(job_id.to_string()),
+            ],
+        )
+        .await?;
+
+        // ตรวจว่าผูกกับใบงานนี้จริง (ถ้า SN ถูกใช้กับใบอื่นอยู่ → 409)
+        let row = self
+            .one(
+                "SELECT job_id::text AS job_id FROM sku_serials
+                 WHERE sku_id = CAST($1 AS uuid) AND serial_number = $2",
+                vec![st(sku_id.to_string()), st(serial_number.trim())],
+            )
+            .await?;
+        let current = row.as_ref().and_then(|r| os(r, "job_id"));
+        if current.as_deref() != Some(job_id.to_string().as_str()) {
+            return Err(RepositoryError::Duplicate(format!(
+                "serial {serial_number} ถูกใช้กับใบงานอื่นแล้ว"
+            )));
+        }
+        Ok(())
+    }
+
+    /// ปิดงาน: อุปกรณ์ติดตั้ง → serial installed, อุปกรณ์ถอด → serial returned
+    pub async fn settle_serial(
+        &self,
+        sku_id: Uuid,
+        serial_number: &str,
+        vessel_id: Uuid,
+        job_id: Uuid,
+        installed: bool,
+    ) -> Result<(), RepositoryError> {
+        if installed {
+            self.exec(
+                r#"
+                INSERT INTO sku_serials
+                    (sku_id, serial_number, vessel_id, job_id, status, installed_at)
+                VALUES (CAST($1 AS uuid), $2, CAST($3 AS uuid), CAST($4 AS uuid),
+                        'installed', CURRENT_DATE)
+                ON CONFLICT (sku_id, serial_number) DO UPDATE SET
+                    vessel_id    = EXCLUDED.vessel_id,
+                    job_id       = EXCLUDED.job_id,
+                    status       = 'installed',
+                    installed_at = COALESCE(sku_serials.installed_at, CURRENT_DATE),
+                    returned_at  = NULL,
+                    updated_at   = now()
+                "#,
+                vec![
+                    st(sku_id.to_string()),
+                    st(serial_number.trim()),
+                    st(vessel_id.to_string()),
+                    st(job_id.to_string()),
+                ],
+            )
+            .await?;
+        } else {
+            self.exec(
+                r#"
+                INSERT INTO sku_serials
+                    (sku_id, serial_number, status, returned_at)
+                VALUES (CAST($1 AS uuid), $2, 'returned', CURRENT_DATE)
+                ON CONFLICT (sku_id, serial_number) DO UPDATE SET
+                    status      = 'returned',
+                    returned_at = CURRENT_DATE,
+                    vessel_id   = NULL,
+                    job_id      = NULL,
+                    updated_at  = now()
+                "#,
+                vec![st(sku_id.to_string()), st(serial_number.trim())],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+fn province_from(row: &QueryResult) -> ProvinceView {
+    ProvinceView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        code: s(row, "code"),
+        name: s(row, "name"),
+        region: os(row, "region"),
+        is_active: boolv(row, "is_active"),
+    }
+}
+
+fn port_from(row: &QueryResult) -> PortView {
+    PortView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        code: s(row, "code"),
+        name: s(row, "name"),
+        province: os(row, "province"),
+        country: s(row, "country"),
+        note: os(row, "note"),
+        is_active: boolv(row, "is_active"),
+    }
+}
+
+fn product_from(row: &QueryResult) -> ProductView {
+    ProductView {
+        code: s(row, "code"),
+        name: s(row, "name"),
+        category: os(row, "category"),
+        is_active: boolv(row, "is_active"),
+    }
+}
+
+fn serial_from(row: &QueryResult) -> SerialView {
+    SerialView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        sku_id: Uuid::parse_str(&s(row, "sku_id")).unwrap_or_default(),
+        sku_code: s(row, "sku_code"),
+        sku_name: s(row, "sku_name"),
+        serial_number: s(row, "serial_number"),
+        warehouse_id: os(row, "warehouse_id").and_then(|v| Uuid::parse_str(&v).ok()),
+        warehouse_code: os(row, "warehouse_code"),
+        vessel_id: os(row, "vessel_id").and_then(|v| Uuid::parse_str(&v).ok()),
+        vessel_code: os(row, "vessel_code"),
+        vessel_name: os(row, "vessel_name"),
+        job_id: os(row, "job_id").and_then(|v| Uuid::parse_str(&v).ok()),
+        job_no: os(row, "job_no"),
+        status: s(row, "status"),
+        installed_at: date(row, "installed_at"),
+        returned_at: date(row, "returned_at"),
+        expires_at: date(row, "expires_at"),
+        note: os(row, "note"),
+    }
+}
+
+fn contact_summary_from(row: &QueryResult) -> ContactSummaryView {
+    ContactSummaryView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        vessel_id: Uuid::parse_str(&s(row, "vessel_id")).unwrap_or_default(),
+        vessel_code: s(row, "vessel_code"),
+        vessel_name: s(row, "vessel_name"),
+        company_name: os(row, "company_name"),
+        group_name: os(row, "group_name"),
+        name: s(row, "name"),
+        tel: os(row, "tel"),
+        email: os(row, "email"),
+        is_primary: boolv(row, "is_primary"),
+    }
+}
+
+fn duplicate_to_conflict(context: &'static str) -> impl FnOnce(RepositoryError) -> RepositoryError {
+    move |e| match e {
+        RepositoryError::Database(sea_orm::DbErr::Query(m))
+            if m.to_string().contains("duplicate") =>
+        {
+            RepositoryError::Duplicate(context.to_string())
+        }
+        other => other,
     }
 }
 
@@ -2160,10 +3071,25 @@ fn group_from(row: &QueryResult) -> GroupView {
     }
 }
 
+fn company_from(row: &QueryResult) -> CompanyView {
+    CompanyView {
+        id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
+        group_id: Uuid::parse_str(&s(row, "group_id")).unwrap_or_default(),
+        code: s(row, "code"),
+        name: s(row, "name"),
+        tax_id: os(row, "tax_id"),
+        address: os(row, "address"),
+        tel: os(row, "tel"),
+        email: os(row, "email"),
+        is_active: boolv(row, "is_active"),
+    }
+}
+
 fn vessel_from(row: &QueryResult) -> VesselView {
     VesselView {
         id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
         group_id: Uuid::parse_str(&s(row, "group_id")).unwrap_or_default(),
+        company_id: Uuid::parse_str(&s(row, "company_id")).unwrap_or_default(),
         code: s(row, "code"),
         name: s(row, "name"),
         ves_type: os(row, "ves_type"),
@@ -2287,6 +3213,7 @@ fn vessel_equipment_from(row: &QueryResult) -> VesselEquipmentView {
         id: Uuid::parse_str(&s(row, "id")).unwrap_or_default(),
         vessel_id: Uuid::parse_str(&s(row, "vessel_id")).unwrap_or_default(),
         job_id: Uuid::parse_str(&s(row, "job_id")).ok(),
+        sku_id: Uuid::parse_str(&s(row, "sku_id")).ok(),
         code: os(row, "code"),
         name: s(row, "name"),
         serial_number: os(row, "serial_number"),

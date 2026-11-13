@@ -156,6 +156,7 @@ pub mod gr_line_items {
         pub received_quantity: Decimal,
         pub unit: String,
         pub condition_notes: Option<String>,
+        pub serial_numbers: Json,
         pub created_at: NaiveDateTime,
     }
 

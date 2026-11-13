@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::application::stock_service::{
-    self, AdjustRequest, InventoryBalanceDto, InventoryTransactionDto, IssueRequest, StockError,
-    TransferRequest,
+    self, AdjustRequest, InventoryBalanceDto, InventoryTransactionDto, IssueRequest, OnVesselRow,
+    StockError, TransferRequest, WriteOffRequest,
 };
 
 const DEFAULT_PAGE_SIZE: u64 = 50;
@@ -36,6 +36,8 @@ fn v1_routes() -> Router<DatabaseConnection> {
         .route("/transactions", get(list_transactions))
         .route("/adjust", post(adjust_stock))
         .route("/issue", post(issue_stock))
+        .route("/write-off", post(write_off_stock))
+        .route("/on-vessel", get(on_vessel_stock))
         .route("/transfer", post(transfer_stock))
         // ราคามาตรฐานต่อ SKU (ใช้ snapshot ต้นทุนวัสดุต่องาน)
         .route("/sku-costs", get(list_sku_costs))
@@ -192,6 +194,39 @@ async fn adjust_stock(
             inventory,
             message: "Stock adjusted".to_string(),
         }),
+    ))
+}
+
+/// `POST /api/v1/inventory/write-off` — ตัดของหมดอายุ/ของเสียออกจากคลัง
+async fn write_off_stock(
+    State(db): State<DatabaseConnection>,
+    headers: HeaderMap,
+    Json(request): Json<WriteOffRequest>,
+) -> Result<(StatusCode, Json<AdjustResponse>), StockError> {
+    let inventory =
+        stock_service::write_off(&db, request, idempotency_key(&headers), actor(&headers)).await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(AdjustResponse {
+            inventory,
+            message: "Stock written off".to_string(),
+        }),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OnVesselQuery {
+    pub vessel_id: Uuid,
+}
+
+/// `GET /api/v1/inventory/on-vessel?vessel_id=` — ยอดคงเหลือบนเรือจาก ledger
+async fn on_vessel_stock(
+    State(db): State<DatabaseConnection>,
+    Query(query): Query<OnVesselQuery>,
+) -> Result<Json<Vec<OnVesselRow>>, StockError> {
+    Ok(Json(
+        stock_service::on_vessel_stock(&db, query.vessel_id).await?,
     ))
 }
 

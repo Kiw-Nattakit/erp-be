@@ -73,4 +73,7 @@ pub struct GRLineItemInput {
     pub received_quantity: i64,
     pub unit: Option<String>,
     pub condition_notes: Option<String>,
+    /// SN ที่รับเข้าคลัง — ถ้าระบุ ต้องมีจำนวนเท่ากับ received_quantity
+    #[serde(default)]
+    pub serial_numbers: Vec<String>,
 }

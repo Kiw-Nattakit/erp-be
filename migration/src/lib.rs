@@ -28,6 +28,10 @@ pub mod m20240106_000001_create_job_reports;
 pub mod m20240106_000002_job_detail_fields;
 pub mod m20240107_000001_f4_costs_recurrence_registry;
 pub mod m20240107_000002_job_notification_recipient;
+pub mod m20240108_000001_create_service_companies;
+pub mod m20240109_000001_service_master_data;
+pub mod m20240110_000001_gr_line_serials;
+pub mod m20240111_000001_inventory_location_writeoff;
 
 pub struct Migrator;
 
@@ -80,6 +84,14 @@ impl MigratorTrait for Migrator {
             Box::new(m20240107_000001_f4_costs_recurrence_registry::Migration),
             // F4: notifications ของใบงานส่งถึง user (HRM ยังส่งถึง employee)
             Box::new(m20240107_000002_job_notification_recipient::Migration),
+            // Group -> Company -> Vessel: ชั้นบริษัทใต้ Group + ย้ายเรือเดิมเข้า company
+            Box::new(m20240108_000001_create_service_companies::Migration),
+            // Service master data: ท่าเรือ/จังหวัด, ผลิตภัณฑ์, ทะเบียน SN (sync SKU)
+            Box::new(m20240109_000001_service_master_data::Migration),
+            // GR line: SN ที่รับเข้าคลัง (sync กับ sku_serials)
+            Box::new(m20240110_000001_gr_line_serials::Migration),
+            // inventory location (vessel) + write-off (expired/damaged) + SN expiry
+            Box::new(m20240111_000001_inventory_location_writeoff::Migration),
         ]
     }
 }

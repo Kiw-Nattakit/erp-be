@@ -288,6 +288,51 @@ paths:
         '200': { description: Transfer applied }
         '409': { description: Insufficient stock in the source warehouse }
 
+  /api/v1/inventory/write-off:
+    post:
+      tags: [inventory-v1]
+      summary: ตัดจำหน่ายของหมดอายุ/ของเสีย (ledger WriteOff)
+      x-module: inventory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku_id, warehouse_id, quantity, reason]
+              properties:
+                sku_id: { type: string, format: uuid }
+                warehouse_id: { type: string, format: uuid }
+                quantity: { type: number, minimum: 0.01 }
+                reason: { type: string, enum: [expired, damaged, scrap, lost] }
+                notes: { type: string, nullable: true }
+      responses:
+        '201': { description: Written off; returns remaining balance }
+        '409': { description: Insufficient stock }
+
+  /api/v1/inventory/on-vessel:
+    get:
+      tags: [inventory-v1]
+      summary: ยอดคงเหลือบนเรือ (Location = VESSEL) จาก ledger
+      x-module: inventory
+      parameters:
+        - { name: vessel_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Stock on vessel
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    sku_id: { type: string, format: uuid }
+                    sku_code: { type: string }
+                    sku_name: { type: string }
+                    unit: { type: string }
+                    quantity: { type: number }
+
   /api/v1/inventory/sku-costs:
     get:
       tags: [inventory-v1]
@@ -740,6 +785,10 @@ paths:
                       received_quantity: { type: integer, minimum: 1 }
                       unit: { type: string, nullable: true }
                       condition_notes: { type: string, nullable: true }
+                      serial_numbers:
+                        type: array
+                        description: SN ที่รับเข้าคลัง — ต้องมีจำนวนเท่ากับ received_quantity (ถ้าใช้ SN) และจะถูกสร้างใน sku_serials สถานะ in_stock
+                        items: { type: string }
       responses:
         '201':
           description: Created + stock posted
@@ -1143,6 +1192,219 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/ReportTemplate' }
 
+  /api/v1/provinces:
+    get:
+      tags: [service-master-data]
+      summary: จังหวัด (master data)
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: is_active, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Provinces
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Province' }
+    post:
+      tags: [service-master-data]
+      summary: เพิ่มจังหวัด
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+  /api/v1/provinces/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [service-master-data]
+      summary: แก้ไขจังหวัด
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [service-master-data]
+      summary: ลบจังหวัด
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+
+  /api/v1/ports:
+    get:
+      tags: [service-master-data]
+      summary: ท่าเรือ (master data) + จังหวัด
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: is_active, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Ports
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Port' }
+    post:
+      tags: [service-master-data]
+      summary: เพิ่มท่าเรือ
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+        '409': { description: code ซ้ำ }
+  /api/v1/ports/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [service-master-data]
+      summary: แก้ไขท่าเรือ
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [service-master-data]
+      summary: ลบท่าเรือ
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+
+  /api/v1/products:
+    get:
+      tags: [service-master-data]
+      summary: ผลิตภัณฑ์/ระบบ ที่ใช้ในใบงาน
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: is_active, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Products
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ServiceProduct' }
+    post:
+      tags: [service-master-data]
+      summary: เพิ่มผลิตภัณฑ์
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+        '409': { description: code ซ้ำ }
+  /api/v1/products/{code}:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [service-master-data]
+      summary: แก้ไขผลิตภัณฑ์ (code ไม่แก้)
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [service-master-data]
+      summary: ลบผลิตภัณฑ์
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+
+  /api/v1/serials:
+    get:
+      tags: [service-master-data]
+      summary: ทะเบียน Serial Number (SKU + คลัง + เรือ + ใบงาน)
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: sku_id, in: query, schema: { type: string, format: uuid } }
+        - { name: vessel_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [in_stock, issued, installed, returned, damaged] } }
+      responses:
+        '200':
+          description: Serials
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Serial' }
+    post:
+      tags: [service-master-data]
+      summary: เพิ่ม SN (ผูก SKU/คลัง)
+      x-module: job_order
+      responses:
+        '201': { description: Created }
+        '409': { description: SKU + SN ซ้ำ }
+  /api/v1/serials/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [service-master-data]
+      summary: แก้ไข SN/คลัง/สถานะ
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+    delete:
+      tags: [service-master-data]
+      summary: ลบ SN
+      x-module: job_order
+      responses:
+        '204': { description: Deleted }
+  /api/v1/serials/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-master-data]
+      summary: ผูก SN กับเรือ (สถานะ installed)
+      x-module: job_order
+      responses:
+        '200': { description: Assigned }
+  /api/v1/serials/{id}/write-off:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-master-data]
+      summary: ตี SN เป็นของหมดอายุ/ของเสีย (ตัดสต็อก 1 หน่วย)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [expired, damaged] }
+                notes: { type: string, nullable: true }
+      responses:
+        '200': { description: Written off }
+        '400': { description: SN ไม่ได้อยู่ในคลัง หรือ reason ไม่ถูกต้อง }
+
+  /api/v1/serials/{id}/return:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [service-master-data]
+      summary: คืน SN เข้าคลัง (สถานะ returned)
+      x-module: job_order
+      responses:
+        '200': { description: Returned }
+
+  /api/v1/contacts:
+    get:
+      tags: [service-master-data]
+      summary: ผู้ติดต่อทุกเรือ (หน้าตั้งค่า)
+      x-module: job_order
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: vessel_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Contacts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ContactSummary' }
+
   /api/v1/groups:
     get:
       tags: [service-jobs]
@@ -1177,6 +1439,142 @@ paths:
                 address: { type: string, nullable: true }
                 tel: { type: string, nullable: true }
                 email: { type: string, nullable: true }
+      responses:
+        '201': { description: Created }
+
+  /api/v1/groups/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Group detail
+      x-module: job_order
+      responses:
+        '200':
+          description: Group
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [service-jobs]
+      summary: แก้ไข Group (ชื่อ/ประเภท/ที่อยู่ออกบิล/สถานะ) — code ไม่แก้
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [customer, fleet] }
+                tax_id: { type: string, nullable: true }
+                address: { type: string, nullable: true }
+                tel: { type: string, nullable: true }
+                email: { type: string, nullable: true }
+                is_active: { type: boolean }
+      responses:
+        '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/groups/{id}/companies:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Companies ใน Group (1 Group มีได้หลายบริษัท)
+      x-module: job_order
+      responses:
+        '200':
+          description: Companies
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Company' }
+    post:
+      tags: [service-jobs]
+      summary: Create a company under a group
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, example: SC-MARINE }
+                name: { type: string, example: SC Marine Co., Ltd. }
+                tax_id: { type: string, nullable: true }
+                address: { type: string, nullable: true }
+                tel: { type: string, nullable: true }
+                email: { type: string, nullable: true }
+      responses:
+        '201': { description: Created }
+        '409': { description: Company code ซ้ำภายใน group }
+
+  /api/v1/companies/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Company detail
+      x-module: job_order
+      responses:
+        '200':
+          description: Company
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Company' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [service-jobs]
+      summary: Update company (ชื่อ/ที่อยู่ออกบิล/สถานะ)
+      x-module: job_order
+      responses:
+        '200': { description: Updated }
+
+  /api/v1/companies/{id}/vessels:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [service-jobs]
+      summary: Vessels ของบริษัทนี้
+      x-module: job_order
+      responses:
+        '200':
+          description: Vessels
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Vessel' }
+    post:
+      tags: [service-jobs]
+      summary: สร้างเรือใต้บริษัท (เส้นทางหลัก — เรือต้องมีบริษัท)
+      x-module: job_order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, example: SCNATA }
+                name: { type: string, example: SC NATA }
+                ves_type: { type: string, nullable: true }
+                callsign: { type: string, nullable: true }
+                imo: { type: string, nullable: true }
+                mmsi: { type: string, nullable: true }
+                year_built: { type: string, nullable: true }
+                flag: { type: string, nullable: true }
+                gross_tonnage: { type: string, nullable: true }
+                home_port: { type: string, nullable: true }
+                voip_no: { type: string, nullable: true }
+                survey_required: { type: boolean, default: true }
       responses:
         '201': { description: Created }
 
@@ -1217,6 +1615,7 @@ paths:
                 flag: { type: string, nullable: true }
                 gross_tonnage: { type: string, nullable: true }
                 home_port: { type: string, nullable: true }
+                voip_no: { type: string, nullable: true }
                 survey_required: { type: boolean, default: true }
       responses:
         '201': { description: Created }
@@ -1237,10 +1636,11 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [service-jobs]
-      summary: Update vessel (เช่น toggle survey_required)
+      summary: Update vessel (ชื่อ/รายละเอียดเรือ/VoIP/survey_required/สถานะ) — code ไม่แก้
       x-module: job_order
       responses:
         '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/vessels/{id}/projects:
     parameters:
@@ -1568,7 +1968,7 @@ paths:
   /api/v1/job-orders/tree:
     get:
       tags: [service-jobs]
-      summary: Working Tree (Group → Vessel → Project → Jobs) + badge งานค้าง + suspension
+      summary: Working Tree (Group → Company → Vessel → Project → Jobs) + badge งานค้าง + suspension
       x-module: job_order
       parameters:
         - { name: q, in: query, schema: { type: string }, description: ค้น group/vessel/project/job_no/description }
@@ -2525,6 +2925,9 @@ components:
               received_quantity: { type: number }
               unit: { type: string }
               condition_notes: { type: string, nullable: true }
+              serial_numbers:
+                type: array
+                items: { type: string }
         notes: { type: string, nullable: true }
 
     Employee:
@@ -2673,11 +3076,81 @@ components:
         email: { type: string, nullable: true }
         is_active: { type: boolean }
 
+    Province:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: TH-90 }
+        name: { type: string, example: Songkhla }
+        region: { type: string, nullable: true }
+        is_active: { type: boolean }
+    Port:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: P003 }
+        name: { type: string, example: PSB Jetty }
+        province: { type: string, nullable: true, example: Songkhla }
+        country: { type: string, example: Thailand }
+        note: { type: string, nullable: true }
+        is_active: { type: boolean }
+    ServiceProduct:
+      type: object
+      properties:
+        code: { type: string, example: CCTV }
+        name: { type: string, example: CCTV }
+        category: { type: string, nullable: true }
+        is_active: { type: boolean }
+    Serial:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sku_id: { type: string, format: uuid }
+        sku_code: { type: string }
+        sku_name: { type: string }
+        serial_number: { type: string }
+        warehouse_id: { type: string, format: uuid, nullable: true }
+        warehouse_code: { type: string, nullable: true }
+        vessel_id: { type: string, format: uuid, nullable: true }
+        vessel_name: { type: string, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        job_no: { type: string, nullable: true }
+        status: { type: string, enum: [in_stock, issued, installed, returned, damaged] }
+        installed_at: { type: string, format: date, nullable: true }
+        returned_at: { type: string, format: date, nullable: true }
+        note: { type: string, nullable: true }
+    ContactSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        vessel_id: { type: string, format: uuid }
+        vessel_name: { type: string }
+        company_name: { type: string, nullable: true }
+        group_name: { type: string, nullable: true }
+        name: { type: string }
+        tel: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        is_primary: { type: boolean }
+
+    Company:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        group_id: { type: string, format: uuid }
+        code: { type: string, example: SC-MARINE }
+        name: { type: string, example: SC Marine Co., Ltd. }
+        tax_id: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        tel: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        is_active: { type: boolean }
+
     Vessel:
       type: object
       properties:
         id: { type: string, format: uuid }
         group_id: { type: string, format: uuid }
+        company_id: { type: string, format: uuid, description: บริษัทเจ้าของเรือ (ชั้นใต้ Group) }
         code: { type: string, example: SCNATA }
         name: { type: string, example: SC NATA }
         ves_type: { type: string, nullable: true }

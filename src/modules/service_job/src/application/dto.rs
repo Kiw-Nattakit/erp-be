@@ -21,10 +21,36 @@ pub struct GroupView {
     pub is_active: bool,
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateGroupCommand {
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub tax_id: Option<String>,
+    pub address: Option<String>,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+/// บริษัท/นิติบุคคลใต้ Group — เรือผูกกับบริษัท ไม่ใช่ Group โดยตรง
+#[derive(Debug, Clone, Serialize)]
+pub struct CompanyView {
+    pub id: Uuid,
+    pub group_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub tax_id: Option<String>,
+    pub address: Option<String>,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_active: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct VesselView {
     pub id: Uuid,
     pub group_id: Uuid,
+    pub company_id: Uuid,
     pub code: String,
     pub name: String,
     pub ves_type: Option<String>,
@@ -159,6 +185,8 @@ pub struct VesselEquipmentView {
     pub id: Uuid,
     pub vessel_id: Uuid,
     pub job_id: Option<Uuid>,
+    /// สินค้าในคลัง (null = เพิ่มด้วยมือ/ข้อมูลเก่า)
+    pub sku_id: Option<Uuid>,
     pub code: Option<String>,
     pub name: String,
     pub serial_number: Option<String>,
@@ -270,9 +298,15 @@ pub struct ProjectNodeView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CompanyNodeView {
+    pub company: CompanyView,
+    pub vessels: Vec<VesselNodeView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct GroupNodeView {
     pub group: GroupView,
-    pub vessels: Vec<VesselNodeView>,
+    pub companies: Vec<CompanyNodeView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,6 +342,26 @@ pub struct CreateGroupCommand {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct CreateCompanyCommand {
+    pub code: String,
+    pub name: String,
+    pub tax_id: Option<String>,
+    pub address: Option<String>,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateCompanyCommand {
+    pub name: Option<String>,
+    pub tax_id: Option<String>,
+    pub address: Option<String>,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct CreateVesselCommand {
     pub code: String,
     pub name: String,
@@ -319,6 +373,8 @@ pub struct CreateVesselCommand {
     pub flag: Option<String>,
     pub gross_tonnage: Option<String>,
     pub home_port: Option<String>,
+    /// เบอร์ VoIP ของเรือ (ของเดิม copy ลงทุกใบงาน)
+    pub voip_no: Option<String>,
     /// default = true (ต้อง Survey ก่อนติดตั้ง)
     pub survey_required: Option<bool>,
 }
@@ -334,6 +390,7 @@ pub struct UpdateVesselCommand {
     pub flag: Option<String>,
     pub gross_tonnage: Option<String>,
     pub home_port: Option<String>,
+    pub voip_no: Option<String>,
     pub survey_required: Option<bool>,
     pub is_active: Option<bool>,
 }
@@ -611,4 +668,184 @@ pub struct JobMaterialsView {
     pub returned_cost: f64,
     /// ต้นทุนวัสดุคงเหลือในงาน (issued_cost − returned_cost)
     pub net_cost: f64,
+}
+
+// ========================================================== master data (config)
+// ข้อมูลที่ใช้ซ้ำหลายรอบ: จังหวัด/ท่าเรือ/ผลิตภัณฑ์/ผู้ติดต่อ/ทะเบียน SN
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProvinceView {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub region: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateProvinceCommand {
+    pub code: String,
+    pub name: String,
+    pub region: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateProvinceCommand {
+    pub name: Option<String>,
+    pub region: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortView {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub province: Option<String>,
+    pub country: String,
+    pub note: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreatePortCommand {
+    pub code: String,
+    pub name: String,
+    pub province: Option<String>,
+    pub country: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdatePortCommand {
+    pub name: Option<String>,
+    pub province: Option<String>,
+    pub country: Option<String>,
+    pub note: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProductView {
+    pub code: String,
+    pub name: String,
+    pub category: Option<String>,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateProductCommand {
+    pub code: String,
+    pub name: String,
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateProductCommand {
+    pub name: Option<String>,
+    pub category: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+/// Serial Number ที่ผูกกับ SKU/คลัง/เรือ/ใบงาน
+#[derive(Debug, Clone, Serialize)]
+pub struct SerialView {
+    pub id: Uuid,
+    pub sku_id: Uuid,
+    pub sku_code: String,
+    pub sku_name: String,
+    pub serial_number: String,
+    pub warehouse_id: Option<Uuid>,
+    pub warehouse_code: Option<String>,
+    pub vessel_id: Option<Uuid>,
+    pub vessel_code: Option<String>,
+    pub vessel_name: Option<String>,
+    pub job_id: Option<Uuid>,
+    pub job_no: Option<String>,
+    /// in_stock | issued | installed | returned | damaged
+    pub status: String,
+    pub installed_at: Option<NaiveDate>,
+    pub returned_at: Option<NaiveDate>,
+    /// วันหมดอายุ (null = ไม่มี/ไม่ระบุ)
+    pub expires_at: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateSerialCommand {
+    pub sku_id: Uuid,
+    pub serial_number: String,
+    pub warehouse_id: Option<Uuid>,
+    pub expires_at: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateSerialCommand {
+    pub serial_number: Option<String>,
+    pub warehouse_id: Option<Uuid>,
+    pub expires_at: Option<NaiveDate>,
+    pub note: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WriteOffSerialCommand {
+    /// expired | damaged
+    pub reason: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AssignSerialCommand {
+    pub vessel_id: Uuid,
+    pub job_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReturnSerialCommand {
+    pub warehouse_id: Option<Uuid>,
+}
+
+/// ผู้ติดต่อ + บริบทเรือ/บริษัท/กลุ่ม (หน้าตั้งค่าผู้ติดต่อ)
+#[derive(Debug, Clone, Serialize)]
+pub struct ContactSummaryView {
+    pub id: Uuid,
+    pub vessel_id: Uuid,
+    pub vessel_code: String,
+    pub vessel_name: String,
+    pub company_name: Option<String>,
+    pub group_name: Option<String>,
+    pub name: String,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct UpdateContactCommand {
+    pub name: Option<String>,
+    pub tel: Option<String>,
+    pub email: Option<String>,
+    pub is_primary: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct MasterQuery {
+    pub q: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct SerialQuery {
+    pub q: Option<String>,
+    pub sku_id: Option<Uuid>,
+    pub vessel_id: Option<Uuid>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ContactQuery {
+    pub q: Option<String>,
+    pub vessel_id: Option<Uuid>,
 }
