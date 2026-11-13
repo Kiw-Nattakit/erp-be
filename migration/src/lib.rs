@@ -32,6 +32,7 @@ pub mod m20240108_000001_create_service_companies;
 pub mod m20240109_000001_service_master_data;
 pub mod m20240110_000001_gr_line_serials;
 pub mod m20240111_000001_inventory_location_writeoff;
+pub mod m20240112_000001_sku_tracking_warranty;
 
 pub struct Migrator;
 
@@ -92,6 +93,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20240110_000001_gr_line_serials::Migration),
             // inventory location (vessel) + write-off (expired/damaged) + SN expiry
             Box::new(m20240111_000001_inventory_location_writeoff::Migration),
+            // SKU tracking mode + หน่วยกล่อง (UOM) + lot/expiry + warranty + เครื่องมือช่าง
+            Box::new(m20240112_000001_sku_tracking_warranty::Migration),
         ]
     }
 }

@@ -797,3 +797,41 @@ cd central-api-frontend && npx tsc -b   # 0 error
    `/serials/:id/write-off` = ตัด SN รายชิ้น) — ตั้งใจให้เป็นแบบนี้ แต่ควรระบุใน UI ให้ชัด
 4. `service_products` กับ `skus` ยังไม่ผูกกัน → ต้นทุนวัสดุยัง roll-up เป็นราย product ไม่ได้
 5. หน้าจอใหม่ (`/service-config`, `WriteOffDrawer`) ยังไม่ได้คลิกทดสอบบนเบราว์เซอร์จริง
+
+---
+
+## 2.22 รอบที่ 22 — โมเดลตามรอยวัสดุ (P1: schema)
+
+คุยกับเจ้าของงานแล้วได้ข้อสรุป 4 ข้อ (ของขาย/ติดตั้ง ~100+ SKU มี SN · ต้องตามวันหมดอายุ+ประกัน ·
+ของใช้สิ้นเปลืองเบิกเป็น "กล่อง" ได้ · เครื่องมือช่างต้องเก็บแต่แยกจุดเพราะเอาคืน) →
+ออกแบบเป็น 3 ชั้นแยกกัน (**ไม่ใช้ boolean เดียว**) แล้วลงเฉพาะชั้น schema
+
+| ชั้น | เก็บที่ | ค่า |
+|---|---|---|
+| ต้องรู้ว่าชิ้นไหน | `skus.tracking_mode` | `quantity` · `serial` · `lot` |
+| ของนี้อยู่กับใคร/ทำอะไร | `skus.usage_class` | `sellable` · `tool` · `consumable` |
+| เบิกนับเป็นอะไร | `sku_uoms` | `PCS` (ฐาน) · `BOX 100` · `ROLL` … |
+
+| # | สิ่งที่ทำ | ไฟล์ |
+|---|---|---|
+| 1 | `skus` + `tracking_mode` (default `quantity`), `usage_class`, `warranty_months` + CHECK constraints | `m20240112_000001_sku_tracking_warranty.rs` |
+| 2 | backfill: SKU ที่มี SN อยู่แล้ว → `tracking_mode='serial'` (idempotent) · ของสิ้นเปลืองที่ชื่อรู้จัก → `usage_class='consumable'` | เหมือนกัน |
+| 3 | `sku_uoms` + partial unique (`is_base`/`is_default_issue`/`is_default_purchase` อย่างละ 1) + สร้างหน่วยฐานให้ทุก SKU จาก `skus.unit` เดิม | เหมือนกัน |
+| 4 | `sku_lots` (lot_no + expires_at + supplier) + index ของวันหมดอายุ | เหมือนกัน |
+| 5 | `sku_serials` + `lot_id`, `supplier_id`, `warranty_start/end` (+ CHECK end ≥ start), `holder_user_id` (เครื่องมือที่ช่างถือ) + 2 partial index | เหมือนกัน |
+| 6 | `sku_serial_events` (append-only: from/to status, คลัง/เรือ/ใบงาน, holder, doc_type/doc_id, actor, occurred_at) — แทนการใช้ `job_id` เดี่ยวเป็นประวัติ | เหมือนกัน |
+| 7 | เอกสารดีไซน์: เหตุผล/ตารางตัดสิน/UOM/warranty/tool flow/แผน P1–P4/หนี้ที่ค้าง | `docs/SERIAL_TRACKING_DESIGN.md` |
+
+**ขอบเขตของรอบนี้ = schema เท่านั้น (additive ทั้งหมด)** — ค่า default ทำให้ของเดิมทำงานเหมือนเดิม
+ยังไม่มีการเปลี่ยนพฤติกรรม: ไม่บล็อกการเบิกของ `serial` ที่ไม่ระบุ SN, ไม่แปลงจำนวนกล่อง→ชิ้น, ยังไม่เขียน events
+(ทั้งหมดอยู่ใน P2 — ต้องเคาะ 4 ข้อใน `SERIAL_TRACKING_DESIGN.md` §6 ก่อน)
+
+**ตรวจรอบที่ 22**
+```bash
+cargo check --workspace --all-targets   # 0 error
+cargo test --workspace                  # 109 passed (ไม่มีเทสใหม่ — รอบนี้เป็น schema)
+```
+⚠️ ยังไม่ได้รัน migration บน DB จริง (sandbox ไม่มี docker/postgres) — ต้องรัน `Migrator::up` บน DB เปล่า 1 ครั้งก่อนใช้
+
+**ความเสี่ยงที่รู้ตัว**: `stock_service` ยังไม่รู้จัก `sku_serials` → ของชิ้นเดียวถูกนับทั้ง "อยู่ในคลัง" และ
+"เบิกไปงานแล้ว" พร้อมกัน (ดู `SERIAL_TRACKING_DESIGN.md` §8 ข้อ 1) — P2 คือจุดที่ต้องปิดช่องนี้

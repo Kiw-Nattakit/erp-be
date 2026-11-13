@@ -813,6 +813,9 @@ m20240108_000001_create_service_companies            service_companies + vessels
 m20240109_000001_service_master_data                 service_provinces/ports/products, sku_serials, vessel_equipment.sku_id
 m20240110_000001_gr_line_serials                     gr_line_item.serial_numbers
 m20240111_000001_inventory_location_writeoff         ledger location/write_off_reason, sku_serials.expires_at + expired
+-- รอบที่ 22 (design)
+m20240112_000001_sku_tracking_warranty               skus.tracking_mode/usage_class/warranty_months, sku_uoms,
+                                                     sku_lots, sku_serials(+warranty/lot/holder), sku_serial_events
 ```
 
 

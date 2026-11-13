@@ -14,6 +14,7 @@
 | [`ERP_OVERVIEW.md`](ERP_OVERVIEW.md) | ภาพรวมระบบ + ความเชื่อมโยงระหว่าง module |
 | [`LEGACY_SUPPORT_PROCESS.md`](LEGACY_SUPPORT_PROCESS.md) | **Job Order v2** — ถอด process จากระบบเดิม (CI3) + design §9–11 + สถานะการทำ §12–14 |
 | [`MANUAL_TEST_FLOW.md`](MANUAL_TEST_FLOW.md) | **ลำดับทดสอบด้วยมือ** 17 section + diagram — ใช้ตรวจว่า flow ถูก/ผิดทีละขั้น |
+| [`SERIAL_TRACKING_DESIGN.md`](SERIAL_TRACKING_DESIGN.md) | **โมเดล SN / lot / กล่อง (UOM) / เครื่องมือช่าง / ประกัน** — ข้อสรุป + schema + เฟส P1–P4 |
 
 ## ภาพรวม workspace
 
