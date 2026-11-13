@@ -361,7 +361,8 @@ DELETE /api/users/:id        ปิดใช้งาน (soft delete)
 
 (Route: `/api/v1/warehouses`, `/api/v1/skus`, `/api/v1/suppliers` — module `warehouse` / `sku` / `supplier`)
 
-> master data ของงานบริการ (module `job_order`) แยกอีกชุด: `/api/v1/{companies,ports,provinces,products,serials}`
+> master data ของงานบริการ (module `job_order`) แยกอีกชุด: `/api/v1/{companies,ports,provinces,products,contacts}`
+> (ทะเบียน Serial Number อยู่ฝั่งคลัง: `/api/v1/serials` — module `inventory`)
 > — หน้า UI คือ `/service-config` · รายละเอียดอยู่ที่ [`LEGACY_SUPPORT_PROCESS.md` §14.2](LEGACY_SUPPORT_PROCESS.md)
 
 ```
@@ -750,7 +751,8 @@ users table:
 | `/api/modules/hrm/*` | `hrm` | `modules/hrm/.../rest/handler.rs` | `employees`, `leave_*`, `approval_chains`, `notifications` |
 | `/api/modules/data-centers` | `data_center` | `modules/data_center/.../rest/handler.rs` | `data_centers` |
 | `/api/v1/job-orders`, `/groups`, `/companies`, `/vessels` | `job_order` | `modules/service_job/.../rest/handler.rs` | `service_jobs`, `projects`, `service_companies`, `vessels`, `vessel_*` |
-| `/api/v1/{ports,provinces,products,serials,contacts}` | `job_order` (master data) | เหมือนข้างบน | `service_ports`, `service_provinces`, `service_products`, `sku_serials` |
+| `/api/v1/{ports,provinces,products,contacts}` | `job_order` (master data) | เหมือนข้างบน | `service_ports`, `service_provinces`, `service_products`, `vessel_contacts` |
+| `/api/v1/serials` (+ `/:id/{assign,return,write-off}`) | `inventory` | เหมือนข้างบน (ไฟล์อยู่ module `service_job` — หนี้ทางเทคนิค) | `sku_serials` |
 | `/api/reports/*` | `inventory` | `src/orchestrator.rs` | (อ่านข้ามตาราง) |
 
 ### 12.2 หน้าจอ ↔ hook ↔ service

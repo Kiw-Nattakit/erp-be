@@ -562,7 +562,7 @@ service_groups ──1:N──► service_companies ──1:N──► vessels �
 | `service_provinces` | 77 จังหวัด (region) | `GET/POST /api/v1/provinces`, `PUT/DELETE /:id` |
 | `service_ports` | 48 ท่า จาก `tbl_port` | `GET/POST /api/v1/ports`, `PUT/DELETE /:id` |
 | `service_products` | 35 รายการ จาก `tbl_product` | `GET/POST /api/v1/products`, `PUT/DELETE /:code` |
-| `sku_serials` | — (seed ตัวอย่าง 3 แถวใน `seed_demo.sql`) | `GET/POST /api/v1/serials`, `PUT/DELETE /:id`, `POST /:id/assign`, `/:id/return`, `/:id/write-off` |
+| `sku_serials` | — (seed ตัวอย่าง 3 แถวใน `seed_demo.sql`) | `GET/POST /api/v1/serials`, `PUT/DELETE /:id`, `POST /:id/assign`, `/:id/return`, `/:id/write-off` — **module `inventory`** (ดูหน้า `คลังสินค้า → Serial Numbers`) |
 
 ## 14.3 ทะเบียน Serial Number (`sku_serials`) — กติกา
 
@@ -589,7 +589,7 @@ damaged / expired : ตัดจำหน่าย (write-off)
 |---|---|---|
 | 1 | smoke ครอบ `write-off` และ `serial_numbers` ตอน GR | ❌ ยังไม่มีขั้นทดสอบ |
 | 2 | ลบ master data ที่ถูกอ้างอยู่ (product/port/province/company) | ❌ ยัง `DELETE FROM` ตรง ๆ ไม่มี guard · `vessels.company_id` เป็น `ON DELETE CASCADE` |
-| 3 | สิทธิ์ของ `/serials` + `write-off` (อยู่ใต้ `job_order` ทั้งที่แก้ข้อมูลคลัง) | ⚠️ ต้องเคาะว่าจะย้ายไป `inventory` หรือให้ `job_order` เรียกผ่าน |
+| 3 | ~~สิทธิ์ของ `/serials` + `write-off`~~ | ✅ ย้ายเป็น module `inventory` แล้ว (Job Order เรียกผ่าน service ภายในเท่านั้น) + UI ย้ายไปหน้าคลัง |
 | 4 | ผูก `service_products` ↔ `skus` (เพื่อ roll-up ต้นทุนราย product) | ❌ ยังไม่ผูก — product เป็น code อิสระ |
 | 5 | พิมพ์เอกสาร / PDF (§13.1 ข้อ 2) และ migrate ข้อมูลเก่า (§13.1 ข้อ 7) | ❌ ยังไม่ทำ |
 | 6 | คลิกทดสอบ UI จริงบนเบราว์เซอร์ | ❌ sandbox ไม่มี Chromium |
